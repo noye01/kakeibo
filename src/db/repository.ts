@@ -1,7 +1,17 @@
 import { v7 as uuidv7 } from 'uuid'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
 import { generateRecurring } from '../domain/recurring'
-import type { Category, IsoDate, RecurringRule, Transaction, TxType } from '../domain/types'
+import {
+  findSamePayment,
+  guessCategory,
+  FALLBACK_CATEGORY,
+  inboxId,
+  inboxTransactionId,
+  merchantKeyOf,
+  merchantRuleId,
+} from '../domain/merchant'
+import { parseNotice, type RawNotice } from '../domain/notice'
+import type { Category, InboxItem, IsoDate, MerchantRule, RecurringRule, Transaction, TxType } from '../domain/types'
 import type { KakeiboDB } from './db'
 
 export interface TxInput {
@@ -18,108 +28,297 @@ export interface ImportSummary {
   recurringRules: number
 }
 
-export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) => ({
-  async addTransaction(input: TxInput): Promise<string> {
-    const now = clock()
-    const id = uuidv7()
-    await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null })
-    return id
-  },
+export interface IngestSummary {
+  accepted: number
+  pending: number
+  merged: number
+}
 
-  async updateTransaction(id: string, input: TxInput): Promise<void> {
-    await db.transactions.update(id, { ...input, updatedAt: clock() })
-  },
+export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) => {
+  /** 端末の時計が戻っていても、編集後の updatedAt が必ず前の値より大きくなるようにする */
+  const after = (prev: number | undefined) => Math.max(clock(), (prev ?? 0) + 1)
 
-  async deleteTransaction(id: string): Promise<void> {
-    const now = clock()
-    await db.transactions.update(id, { deletedAt: now, updatedAt: now })
-  },
+  /** 使用できるカテゴリを返す。削除済みなら「その他」、それも無ければ先頭の支出カテゴリ */
+  const usableCategory = async (id: string): Promise<string> => {
+    const alive = (await db.categories.toArray()).filter((c) => c.deletedAt === null && c.type === 'expense')
+    const pick = alive.find((c) => c.id === id) ?? alive.find((c) => c.id === FALLBACK_CATEGORY)
+    return (pick ?? alive.sort((a, b) => a.sortOrder - b.sortOrder)[0])?.id ?? id
+  }
 
-  async saveCategory(c: Omit<Category, 'updatedAt' | 'deletedAt' | 'id'> & { id?: string }): Promise<string> {
-    const id = c.id ?? uuidv7()
-    await db.categories.put({ ...c, id, updatedAt: clock(), deletedAt: null })
-    return id
-  },
+  const resolveCategory = async (merchant: string): Promise<{ categoryId: string; learned: boolean }> => {
+    const key = merchantKeyOf(merchant)
+    const rule = key ? await db.merchantRules.get(merchantRuleId(key)) : undefined
+    if (rule) {
+      const c = await db.categories.get(rule.categoryId)
+      if (c && c.deletedAt === null) return { categoryId: c.id, learned: true }
+    }
+    return { categoryId: await usableCategory(guessCategory(key)), learned: false }
+  }
 
-  /** 使用中 (未削除の取引・定期ルールが参照) のカテゴリは削除しない */
-  async deleteCategory(id: string): Promise<boolean> {
-    return db.transaction('rw', db.categories, db.transactions, db.recurringRules, async () => {
-      const usedByTx = await db.transactions
-        .where('categoryId')
-        .equals(id)
-        .filter((t) => t.deletedAt === null)
-        .count()
-      const usedByRule = await db.recurringRules
-        .filter((r) => r.categoryId === id && r.deletedAt === null)
-        .count()
-      if (usedByTx + usedByRule > 0) return false
-      const now = clock()
-      await db.categories.update(id, { deletedAt: now, updatedAt: now })
-      return true
-    })
-  },
+  /** 店名とカテゴリの対応を記憶し、同じ店の未確認の取引にも適用する */
+  const learn = async (merchant: string, categoryId: string): Promise<void> => {
+    const merchantKey = merchantKeyOf(merchant)
+    if (!merchantKey) return
+    const id = merchantRuleId(merchantKey)
+    const prev = await db.merchantRules.get(id)
+    if (prev?.categoryId !== categoryId)
+      await db.merchantRules.put({ id, merchantKey, categoryId, updatedAt: after(prev?.updatedAt) })
+    const same = await db.inboxItems
+      .where('status')
+      .equals('accepted')
+      .filter((i) => i.transactionId !== null && merchantKeyOf(i.merchant) === merchantKey)
+      .toArray()
+    for (const t of await db.transactions.bulkGet(same.map((i) => i.transactionId!)))
+      if (t?.unconfirmed && t.deletedAt === null)
+        await db.transactions.update(t.id, { categoryId, unconfirmed: false, updatedAt: after(t.updatedAt) })
+  }
 
-  async saveRecurringRule(
-    r: Omit<RecurringRule, 'id' | 'updatedAt' | 'deletedAt' | 'lastGenerated'> & {
-      id?: string
-      lastGenerated?: RecurringRule['lastGenerated']
-    },
-  ): Promise<void> {
-    await db.recurringRules.put({
-      ...r,
-      id: r.id ?? uuidv7(),
-      lastGenerated: r.lastGenerated ?? null,
-      updatedAt: clock(),
+  /** 記録を取引として登録する。取引 ID は記録の ID から決まるため、2 台で処理しても 1 件に収束する */
+  const accept = async (item: InboxItem, amount: number, categoryId: string, unconfirmed: boolean): Promise<void> => {
+    const id = inboxTransactionId(item.id)
+    const prev = await db.transactions.get(id)
+    await db.transactions.put({
+      id,
+      date: item.date,
+      type: item.type,
+      amount,
+      categoryId,
+      memo: item.merchant,
+      createdAt: prev?.createdAt ?? clock(),
+      updatedAt: after(prev?.updatedAt),
       deletedAt: null,
+      unconfirmed,
     })
-  },
+    await db.inboxItems.put({
+      ...item,
+      amount,
+      suggestedCategoryId: categoryId,
+      status: 'accepted',
+      mergedInto: null,
+      transactionId: id,
+      rawText: '',
+      updatedAt: after(item.updatedAt),
+    })
+  }
 
-  async deleteRecurringRule(id: string): Promise<void> {
-    const now = clock()
-    await db.recurringRules.update(id, { deletedAt: now, updatedAt: now })
-  },
+  /** 既存の支払いにまとめる。既存側に店名が無ければ補う */
+  const mergeInto = async (item: InboxItem, target: InboxItem): Promise<void> => {
+    await db.inboxItems.put({ ...item, status: 'merged', mergedInto: target.id, rawText: '' })
+    if (merchantKeyOf(target.merchant) || !merchantKeyOf(item.merchant)) return
+    await db.inboxItems.update(target.id, { merchant: item.merchant, updatedAt: after(target.updatedAt) })
+    const t = target.transactionId ? await db.transactions.get(target.transactionId) : undefined
+    if (!t?.unconfirmed || t.deletedAt !== null) return
+    const { categoryId, learned } = await resolveCategory(item.merchant)
+    await db.transactions.update(t.id, {
+      categoryId,
+      memo: item.merchant,
+      unconfirmed: !learned,
+      updatedAt: after(t.updatedAt),
+    })
+  }
 
-  /** 起動時に呼ぶ。生成した取引件数を返す */
-  async applyRecurring(today: IsoDate): Promise<number> {
-    return db.transaction('rw', db.recurringRules, db.transactions, async () => {
-      const rules = await db.recurringRules.toArray()
-      const gen = generateRecurring(rules, today)
+  return {
+    async addTransaction(input: TxInput): Promise<string> {
       const now = clock()
-      await db.transactions.bulkAdd(
-        gen.transactions.map((t) => ({ ...t, id: uuidv7(), createdAt: now, updatedAt: now })),
-      )
-      for (const [id, ym] of gen.lastGenerated)
-        await db.recurringRules.update(id, { lastGenerated: ym, updatedAt: now })
-      return gen.transactions.length
-    })
-  },
+      const id = uuidv7()
+      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null })
+      return id
+    },
 
-  async exportBackup(): Promise<Backup> {
-    const [transactions, categories, recurringRules] = await Promise.all([
-      db.transactions.toArray(),
-      db.categories.toArray(),
-      db.recurringRules.toArray(),
-    ])
-    return buildBackup({ transactions, categories, recurringRules }, clock())
-  },
+    async updateTransaction(id: string, input: TxInput): Promise<void> {
+      await db.transaction('rw', db.transactions, db.inboxItems, db.merchantRules, async () => {
+        const prev = await db.transactions.get(id)
+        if (!prev) return
+        await db.transactions.update(id, {
+          ...input,
+          ...(prev.unconfirmed === undefined ? {} : { unconfirmed: false }),
+          updatedAt: after(prev.updatedAt),
+        })
+        const item = await db.inboxItems.where('transactionId').equals(id).first()
+        if (item && (prev.unconfirmed || prev.categoryId !== input.categoryId)) await learn(item.merchant, input.categoryId)
+      })
+    },
 
-  async importBackup(b: Backup): Promise<ImportSummary> {
-    return db.transaction('rw', db.transactions, db.categories, db.recurringRules, async () => {
-      const apply = async <T extends { id: string; updatedAt: number }>(
-        table: { toArray(): Promise<T[]>; bulkPut(items: T[]): Promise<unknown> },
-        incoming: T[],
-      ) => {
-        const { changed } = mergeById(await table.toArray(), incoming)
-        await table.bulkPut(changed)
-        return changed.length
-      }
-      return {
-        transactions: await apply<Transaction>(db.transactions, b.transactions),
-        categories: await apply<Category>(db.categories, b.categories),
-        recurringRules: await apply<RecurringRule>(db.recurringRules, b.recurringRules),
-      }
-    })
-  },
-})
+    /** 未確認の取引を、表示中のカテゴリのまま確認済みにする。次回から同じ店は確認なしで登録する */
+    async confirmTransactions(ids: readonly string[]): Promise<void> {
+      await db.transaction('rw', db.transactions, db.inboxItems, db.merchantRules, async () => {
+        for (const id of ids) {
+          const t = await db.transactions.get(id)
+          if (!t?.unconfirmed) continue
+          await db.transactions.update(id, { unconfirmed: false, updatedAt: after(t.updatedAt) })
+          const item = await db.inboxItems.where('transactionId').equals(id).first()
+          if (item) await learn(item.merchant, t.categoryId)
+        }
+      })
+    },
+
+    /** 決済通知を取り込む。同じ通知を何度渡しても結果は変わらない */
+    async ingestNotices(notices: readonly RawNotice[]): Promise<IngestSummary> {
+      const out: IngestSummary = { accepted: 0, pending: 0, merged: 0 }
+      await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
+        for (const n of [...notices].sort((a, b) => a.postedAt - b.postedAt)) {
+          const p = parseNotice(n)
+          if (!p) continue
+          const id = inboxId(p.source, p.sourceKey)
+          if (await db.inboxItems.get(id)) continue
+          const { categoryId, learned } = await resolveCategory(p.merchant)
+          const item: InboxItem = {
+            ...p,
+            id,
+            type: 'expense',
+            suggestedCategoryId: categoryId,
+            status: 'pending',
+            mergedInto: null,
+            transactionId: null,
+            groupId: null,
+            updatedAt: clock(),
+          }
+          if (p.amount === null) {
+            await db.inboxItems.add(item)
+            out.pending++
+            continue
+          }
+          const same = findSamePayment(item, await db.inboxItems.toArray())
+          if (same.length > 1) {
+            await db.inboxItems.add(item)
+            out.pending++
+          } else if (same.length === 1) {
+            await mergeInto(item, same[0]!)
+            out.merged++
+          } else {
+            await accept(item, p.amount, categoryId, !learned)
+            out.accepted++
+          }
+        }
+      })
+      return out
+    },
+
+    /** 確認待ちの記録を登録する */
+    async acceptInboxItem(id: string, amount: number, categoryId: string): Promise<void> {
+      await db.transaction('rw', db.transactions, db.inboxItems, db.merchantRules, async () => {
+        const item = await db.inboxItems.get(id)
+        if (item?.status !== 'pending') return
+        await accept(item, amount, categoryId, false)
+        await learn(item.merchant, categoryId)
+      })
+    },
+
+    async ignoreInboxItem(id: string): Promise<void> {
+      await db.transaction('rw', db.inboxItems, async () => {
+        const item = await db.inboxItems.get(id)
+        if (item?.status === 'pending')
+          await db.inboxItems.update(id, { status: 'ignored', rawText: '', updatedAt: after(item.updatedAt) })
+      })
+    },
+
+    /** 自動でまとめた記録を、別の支払いとして登録し直す */
+    async unmergeInboxItem(id: string): Promise<void> {
+      await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
+        const item = await db.inboxItems.get(id)
+        if (item?.status !== 'merged' || item.amount === null) return
+        const { categoryId, learned } = await resolveCategory(item.merchant)
+        await accept(item, item.amount, categoryId, !learned)
+      })
+    },
+
+    async deleteTransaction(id: string): Promise<void> {
+      const now = after((await db.transactions.get(id))?.updatedAt)
+      await db.transactions.update(id, { deletedAt: now, updatedAt: now })
+    },
+
+    async saveCategory(c: Omit<Category, 'updatedAt' | 'deletedAt' | 'id'> & { id?: string }): Promise<string> {
+      const id = c.id ?? uuidv7()
+      await db.categories.put({ ...c, id, updatedAt: after((await db.categories.get(id))?.updatedAt), deletedAt: null })
+      return id
+    },
+
+    /** 使用中 (未削除の取引・定期ルールが参照) のカテゴリは削除しない */
+    async deleteCategory(id: string): Promise<boolean> {
+      return db.transaction('rw', db.categories, db.transactions, db.recurringRules, async () => {
+        const usedByTx = await db.transactions
+          .where('categoryId')
+          .equals(id)
+          .filter((t) => t.deletedAt === null)
+          .count()
+        const usedByRule = await db.recurringRules
+          .filter((r) => r.categoryId === id && r.deletedAt === null)
+          .count()
+        if (usedByTx + usedByRule > 0) return false
+        const now = after((await db.categories.get(id))?.updatedAt)
+        await db.categories.update(id, { deletedAt: now, updatedAt: now })
+        return true
+      })
+    },
+
+    async saveRecurringRule(
+      r: Omit<RecurringRule, 'id' | 'updatedAt' | 'deletedAt' | 'lastGenerated'> & {
+        id?: string
+        lastGenerated?: RecurringRule['lastGenerated']
+      },
+    ): Promise<void> {
+      const id = r.id ?? uuidv7()
+      await db.recurringRules.put({
+        ...r,
+        id,
+        lastGenerated: r.lastGenerated ?? null,
+        updatedAt: after((await db.recurringRules.get(id))?.updatedAt),
+        deletedAt: null,
+      })
+    },
+
+    async deleteRecurringRule(id: string): Promise<void> {
+      const now = after((await db.recurringRules.get(id))?.updatedAt)
+      await db.recurringRules.update(id, { deletedAt: now, updatedAt: now })
+    },
+
+    /** 起動時に呼ぶ。生成した取引件数を返す */
+    async applyRecurring(today: IsoDate): Promise<number> {
+      return db.transaction('rw', db.recurringRules, db.transactions, async () => {
+        const rules = await db.recurringRules.toArray()
+        const gen = generateRecurring(rules, today)
+        const now = clock()
+        await db.transactions.bulkAdd(
+          gen.transactions.map((t) => ({ ...t, id: uuidv7(), createdAt: now, updatedAt: now })),
+        )
+        for (const [id, ym] of gen.lastGenerated)
+          await db.recurringRules.update(id, { lastGenerated: ym, updatedAt: now })
+        return gen.transactions.length
+      })
+    },
+
+    async exportBackup(): Promise<Backup> {
+      const [transactions, categories, recurringRules, inboxItems, merchantRules] = await Promise.all([
+        db.transactions.toArray(),
+        db.categories.toArray(),
+        db.recurringRules.toArray(),
+        db.inboxItems.toArray(),
+        db.merchantRules.toArray(),
+      ])
+      return buildBackup({ transactions, categories, recurringRules, inboxItems, merchantRules }, clock())
+    },
+
+    async importBackup(b: Backup): Promise<ImportSummary> {
+      const tables = [db.transactions, db.categories, db.recurringRules, db.inboxItems, db.merchantRules]
+      return db.transaction('rw', tables, async () => {
+        const apply = async <T extends { id: string; updatedAt: number }>(
+          table: { toArray(): Promise<T[]>; bulkPut(items: T[]): Promise<unknown> },
+          incoming: T[],
+        ) => {
+          const { changed } = mergeById(await table.toArray(), incoming)
+          await table.bulkPut(changed)
+          return changed.length
+        }
+        await apply<InboxItem>(db.inboxItems, b.inboxItems)
+        await apply<MerchantRule>(db.merchantRules, b.merchantRules)
+        return {
+          transactions: await apply<Transaction>(db.transactions, b.transactions),
+          categories: await apply<Category>(db.categories, b.categories),
+          recurringRules: await apply<RecurringRule>(db.recurringRules, b.recurringRules),
+        }
+      })
+    },
+  }
+}
 
 export type Repository = ReturnType<typeof createRepository>

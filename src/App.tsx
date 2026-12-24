@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { today } from './domain/date'
+import { startNoticeIngestion } from './native'
 import { HistoryScreen } from './ui/HistoryScreen'
+import { useInbox } from './ui/hooks'
+import { InboxPanel } from './ui/InboxPanel'
 import { ReportScreen } from './ui/ReportScreen'
 import { repo } from './ui/repo'
 import { SettingsScreen } from './ui/SettingsScreen'
@@ -25,13 +28,18 @@ export default function App() {
 
   useEffect(() => {
     repo.applyRecurring(today()).catch(console.error)
+    return startNoticeIngestion(repo)
   }, [])
+
+  const inbox = useInbox()
+  const todo = inbox.unconfirmed.length + inbox.pending.length
 
   return (
     <div className="app">
       <main>
         {tab === 'input' && (
           <section>
+            <InboxPanel {...inbox} />
             <h2 className="screen-title">記録する</h2>
             <TxForm />
           </section>
@@ -45,6 +53,7 @@ export default function App() {
           <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
             {t.icon}
             {t.label}
+            {t.id === 'input' && todo > 0 && <span className="badge" aria-label={`確認待ち ${todo} 件`}>{todo}</span>}
           </button>
         ))}
       </nav>
