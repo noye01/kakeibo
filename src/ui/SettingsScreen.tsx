@@ -1,0 +1,210 @@
+import { useEffect, useState } from 'react'
+import { requestPersistentStorage } from '../db/db'
+import { parseBackup } from '../domain/backup'
+import { transactionsToCsv } from '../domain/csv'
+import { currentYearMonth, today } from '../domain/date'
+import { formatYen, parseAmount } from '../domain/money'
+import type { Category, TxType } from '../domain/types'
+import { useCategories, useRecurringRules } from './hooks'
+import { repo } from './repo'
+
+const LAST_BACKUP_KEY = 'kakeibo.lastBackupAt'
+
+const download = (filename: string, content: string, type: string) => {
+  const url = URL.createObjectURL(new Blob([content], { type }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function SettingsScreen() {
+  return (
+    <section>
+      <BackupSection />
+      <CategorySection type="expense" />
+      <CategorySection type="income" />
+      <RecurringSection />
+    </section>
+  )
+}
+
+function BackupSection() {
+  const [message, setMessage] = useState('')
+  const [persisted, setPersisted] = useState<boolean | null>(null)
+  const [lastBackup, setLastBackup] = useState(() => localStorage.getItem(LAST_BACKUP_KEY))
+
+  useEffect(() => {
+    requestPersistentStorage().then(setPersisted)
+  }, [])
+
+  const exportJson = async () => {
+    const b = await repo.exportBackup()
+    download(`kakeibo-backup-${today()}.json`, JSON.stringify(b), 'application/json')
+    const at = new Date().toLocaleString('ja-JP')
+    localStorage.setItem(LAST_BACKUP_KEY, at)
+    setLastBackup(at)
+  }
+
+  const exportCsv = async () => {
+    const b = await repo.exportBackup()
+    download(`kakeibo-${today()}.csv`, transactionsToCsv(b.transactions, b.categories), 'text/csv')
+  }
+
+  const importJson = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      const { backup, rejected } = parseBackup(await file.text())
+      const r = await repo.importBackup(backup)
+      setMessage(
+        `取り込み完了: 取引 ${r.transactions} 件、カテゴリ ${r.categories} 件、定期 ${r.recurringRules} 件を更新` +
+          (rejected ? ` (不正データ ${rejected} 件を除外)` : ''),
+      )
+    } catch (e) {
+      setMessage(`取り込み失敗: ${(e as Error).message}`)
+    }
+  }
+
+  return (
+    <div className="card">
+      <h3>バックアップ・端末間の移行</h3>
+      <p className="note">
+        データはこの端末のブラウザ内にのみ保存されます。別端末へは JSON を書き出し、移行先で取り込んでください (更新日時が新しい方を採用してマージ)。
+      </p>
+      <p className="note">最終バックアップ: {lastBackup ?? 'なし'} / ストレージ永続化: {persisted === null ? '確認中' : persisted ? '有効' : '未許可'}</p>
+      <div className="row-actions">
+        <button type="button" onClick={exportJson}>JSON 書き出し</button>
+        <button type="button" onClick={exportCsv}>CSV 書き出し</button>
+        <label className="file-button">
+          JSON 取り込み
+          <input type="file" accept="application/json,.json" onChange={(e) => { importJson(e.target.files?.[0]); e.target.value = '' }} />
+        </label>
+      </div>
+      <p className="flash" role="status">{message}</p>
+    </div>
+  )
+}
+
+function CategorySection({ type }: { type: TxType }) {
+  const all = useCategories()
+  const list = all.filter((c) => c.type === type)
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+
+  const save = (c: Category, patch: Partial<Category>) => repo.saveCategory({ ...c, ...patch })
+
+  const move = async (i: number, d: -1 | 1) => {
+    const a = list[i], b = list[i + d]
+    if (!a || !b) return
+    await save(a, { sortOrder: b.sortOrder })
+    await save(b, { sortOrder: a.sortOrder })
+  }
+
+  const add = async () => {
+    const n = name.trim()
+    if (!n) return
+    const maxOrder = Math.max(0, ...all.map((c) => c.sortOrder))
+    await repo.saveCategory({ name: n, type, sortOrder: maxOrder + 1, hidden: false })
+    setName('')
+  }
+
+  const remove = async (c: Category) => {
+    if (!window.confirm(`「${c.name}」を削除しますか?`)) return
+    const ok = await repo.deleteCategory(c.id)
+    setError(ok ? '' : `「${c.name}」は取引で使用中のため削除できません。非表示にしてください。`)
+  }
+
+  return (
+    <div className="card">
+      <h3>{type === 'expense' ? '支出' : '収入'}カテゴリ</h3>
+      <ul className="cat-list">
+        {list.map((c, i) => (
+          <li key={c.id} className={c.hidden ? 'hidden-cat' : ''}>
+            <input
+              key={c.name}
+              aria-label="カテゴリ名"
+              defaultValue={c.name}
+              onBlur={(e) => {
+                const v = e.target.value.trim()
+                if (v && v !== c.name) save(c, { name: v })
+                else e.target.value = c.name
+              }}
+            />
+            <button type="button" aria-label="上へ" onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
+            <button type="button" aria-label="下へ" onClick={() => move(i, 1)} disabled={i === list.length - 1}>↓</button>
+            <button type="button" onClick={() => save(c, { hidden: !c.hidden })}>{c.hidden ? '表示' : '非表示'}</button>
+            <button type="button" className="danger" onClick={() => remove(c)}>削除</button>
+          </li>
+        ))}
+      </ul>
+      <div className="add-row">
+        <input placeholder="新しいカテゴリ" value={name} onChange={(e) => setName(e.target.value)} maxLength={30} />
+        <button type="button" onClick={add} disabled={!name.trim()}>追加</button>
+      </div>
+      {error && <p className="error">{error}</p>}
+    </div>
+  )
+}
+
+function RecurringSection() {
+  const rules = useRecurringRules()
+  const categories = useCategories()
+  const names = new Map(categories.map((c) => [c.id, c.name]))
+  const [type, setType] = useState<TxType>('expense')
+  const [day, setDay] = useState(25)
+  const [amountText, setAmountText] = useState('')
+  const [categoryId, setCategoryId] = useState('')
+  const [memo, setMemo] = useState('')
+  const options = categories.filter((c) => c.type === type && !c.hidden)
+  const amount = parseAmount(amountText)
+  const effectiveCat = options.some((c) => c.id === categoryId) ? categoryId : options[0]?.id ?? ''
+
+  const add = async () => {
+    if (amount === null || !effectiveCat) return
+    // 今月の指定日を過ぎている場合は今月分を登録済みとみなし、翌月から生成する
+    const passed = Number(today().slice(8)) >= day
+    await repo.saveRecurringRule({
+      type, dayOfMonth: day, amount, categoryId: effectiveCat, memo: memo.trim(), active: true,
+      lastGenerated: passed ? currentYearMonth() : null,
+    })
+    await repo.applyRecurring(today())
+    setAmountText('')
+    setMemo('')
+  }
+
+  return (
+    <div className="card">
+      <h3>定期取引 (毎月自動登録)</h3>
+      <ul className="rule-list">
+        {rules.map((r) => (
+          <li key={r.id} className={r.active ? '' : 'hidden-cat'}>
+            <span>毎月 {r.dayOfMonth} 日</span>
+            <span>{names.get(r.categoryId) ?? '(未分類)'} {r.memo}</span>
+            <span className={`amt ${r.type}`}>{formatYen(r.amount)}</span>
+            <button type="button" onClick={() => repo.saveRecurringRule({ ...r, active: !r.active })}>
+              {r.active ? '停止' : '再開'}
+            </button>
+            <button type="button" className="danger" onClick={() => window.confirm('この定期取引を削除しますか? (登録済みの取引は残ります)') && repo.deleteRecurringRule(r.id)}>削除</button>
+          </li>
+        ))}
+      </ul>
+      <div className="rule-form">
+        <select value={type} onChange={(e) => setType(e.target.value as TxType)} aria-label="区分">
+          <option value="expense">支出</option>
+          <option value="income">収入</option>
+        </select>
+        <select value={day} onChange={(e) => setDay(Number(e.target.value))} aria-label="日">
+          {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d} 日</option>)}
+        </select>
+        <select value={effectiveCat} onChange={(e) => setCategoryId(e.target.value)} aria-label="カテゴリ">
+          {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <input inputMode="numeric" placeholder="金額" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+        <input placeholder="メモ (例: 家賃)" value={memo} onChange={(e) => setMemo(e.target.value)} />
+        <button type="button" onClick={add} disabled={amount === null || !effectiveCat}>追加</button>
+      </div>
+      <p className="note">指定日を過ぎた月の取引はアプリ起動時に自動登録されます。</p>
+    </div>
+  )
+}

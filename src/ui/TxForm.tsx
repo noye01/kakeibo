@@ -1,0 +1,125 @@
+import { useRef, useState } from 'react'
+import { isIsoDate, today } from '../domain/date'
+import { formatYen, parseAmount } from '../domain/money'
+import type { Transaction, TxType } from '../domain/types'
+import { useVisibleCategories } from './hooks'
+import { repo } from './repo'
+
+interface Props {
+  /** 指定時は編集モード */
+  editing?: Transaction
+  onDone?: () => void
+}
+
+export function TxForm({ editing, onDone }: Props) {
+  const [type, setType] = useState<TxType>(editing?.type ?? 'expense')
+  const [amountText, setAmountText] = useState(editing ? String(editing.amount) : '')
+  const [date, setDate] = useState(editing?.date ?? today())
+  const [categoryId, setCategoryId] = useState(editing?.categoryId ?? '')
+  const [memo, setMemo] = useState(editing?.memo ?? '')
+  const [flash, setFlash] = useState('')
+  const amountRef = useRef<HTMLInputElement>(null)
+  const categories = useVisibleCategories(type)
+
+  // 選択中カテゴリが区分に合わない場合は先頭を採用 (編集中の非表示カテゴリは維持)
+  const effectiveCat =
+    categories.some((c) => c.id === categoryId) || (editing?.categoryId === categoryId && editing.type === type)
+      ? categoryId
+      : (categories[0]?.id ?? '')
+
+  const amount = parseAmount(amountText)
+  const valid = amount !== null && isIsoDate(date) && effectiveCat !== ''
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!valid) return
+    const input = { type, amount, date, categoryId: effectiveCat, memo: memo.trim() }
+    if (editing) {
+      await repo.updateTransaction(editing.id, input)
+      onDone?.()
+      return
+    }
+    await repo.addTransaction(input)
+    setFlash(`${type === 'income' ? '収入' : '支出'} ${formatYen(amount)} を登録しました`)
+    setAmountText('')
+    setMemo('')
+    amountRef.current?.focus()
+    onDone?.()
+  }
+
+  const remove = async () => {
+    if (!editing || !window.confirm('この取引を削除しますか?')) return
+    await repo.deleteTransaction(editing.id)
+    onDone?.()
+  }
+
+  return (
+    <form className="tx-form" onSubmit={submit}>
+      <div className="segmented" role="radiogroup" aria-label="区分">
+        {(['expense', 'income'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="radio"
+            aria-checked={type === t}
+            className={type === t ? `on ${t}` : ''}
+            onClick={() => setType(t)}
+          >
+            {t === 'expense' ? '支出' : '収入'}
+          </button>
+        ))}
+      </div>
+
+      <label className="amount">
+        <span>金額</span>
+        <input
+          ref={amountRef}
+          inputMode="numeric"
+          enterKeyHint="done"
+          autoComplete="off"
+          placeholder="0"
+          value={amountText}
+          onChange={(e) => setAmountText(e.target.value)}
+          aria-invalid={amountText !== '' && amount === null}
+        />
+        <span className="yen">円</span>
+      </label>
+
+      <fieldset className="chips">
+        <legend>カテゴリ</legend>
+        {categories.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={c.id === effectiveCat ? 'chip on' : 'chip'}
+            aria-pressed={c.id === effectiveCat}
+            onClick={() => setCategoryId(c.id)}
+          >
+            {c.name}
+          </button>
+        ))}
+      </fieldset>
+
+      <label>
+        <span>日付</span>
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+      </label>
+
+      <label>
+        <span>メモ</span>
+        <input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="任意" maxLength={200} />
+      </label>
+
+      <button type="submit" className="primary" disabled={!valid}>
+        {editing ? '更新' : '登録'}
+      </button>
+      {editing && (
+        <div className="row-actions">
+          <button type="button" onClick={onDone}>キャンセル</button>
+          <button type="button" className="danger" onClick={remove}>削除</button>
+        </div>
+      )}
+      <p className="flash" role="status">{flash}</p>
+    </form>
+  )
+}
