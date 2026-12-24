@@ -19,6 +19,8 @@ export interface Transaction {
   deletedAt: number | null
   /** カテゴリが推定のままで、ユーザーがまだ確認していない */
   unconfirmed?: boolean
+  /** 入力した人。共有していない端末の記録と、定期取引には付かない */
+  createdBy?: string
 }
 
 export interface Category {

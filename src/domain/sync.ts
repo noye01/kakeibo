@@ -1,12 +1,15 @@
-import type { Category, RecurringRule, Transaction } from './types'
+import type { Category, InboxItem, MerchantRule, RecurringRule, Transaction } from './types'
 
 /** 同期対象のレコード種別。Dexie のテーブル名と一致させる */
 export interface SyncRecords {
   transactions: Transaction
   categories: Category
   recurringRules: RecurringRule
+  inboxItems: InboxItem
+  merchantRules: MerchantRule
 }
 export type SyncKind = keyof SyncRecords
+export const SYNC_KINDS: readonly SyncKind[] = ['transactions', 'categories', 'recurringRules', 'inboxItems', 'merchantRules']
 export type SyncChange = { [K in SyncKind]: { kind: K; record: SyncRecords[K] } }[SyncKind]
 
 export interface SyncRequest {
@@ -36,7 +39,7 @@ interface Mergeable {
   updatedAt: number
 }
 
-const maxMonth = (a: string | null, b: string | null) => (a === null ? b : b === null || a > b ? a : b)
+export const maxMonth = (a: string | null, b: string | null) => (a === null ? b : b === null || a > b ? a : b)
 
 /**
  * レコード単位の last-write-wins。updatedAt が同値なら current を残す。

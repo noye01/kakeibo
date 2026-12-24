@@ -1,10 +1,12 @@
-import { isCategory, isRecurringRule, isTransaction } from '../src/domain/backup'
+import { isCategory, isInboxItem, isMerchantRule, isRecurringRule, isTransaction } from '../src/domain/backup'
 import type { SyncChange, SyncKind } from '../src/domain/sync'
 
 const guards: Record<SyncKind, (v: unknown) => boolean> = {
   transactions: isTransaction,
   categories: isCategory,
   recurringRules: isRecurringRule,
+  inboxItems: isInboxItem,
+  merchantRules: isMerchantRule,
 }
 
 export const isSyncChange = (v: unknown): v is SyncChange => {

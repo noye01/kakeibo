@@ -3,8 +3,13 @@ import type { IsoDate, RecurringRule, Transaction, YearMonth } from './types'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
+/** 複数の端末で生成しても 1 件になるよう、ルールと月から決める */
+const PREFIX = 'rec-'
+export const recurringId = (ruleId: string, month: YearMonth) => `${PREFIX}${ruleId}-${month}`
+export const isRecurringId = (id: string) => id.startsWith(PREFIX)
+
 export interface Generated {
-  transactions: Array<Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>>
+  transactions: Array<Omit<Transaction, 'createdAt'>>
   /** ルール ID → 生成済み最終月 */
   lastGenerated: Map<string, YearMonth>
 }
@@ -24,6 +29,9 @@ export const generateRecurring = (rules: readonly RecurringRule[], today: IsoDat
       const date = `${ym}-${pad(r.dayOfMonth)}`
       if (date > today) break
       out.transactions.push({
+        id: recurringId(r.id, ym),
+        // 相手の端末での編集や削除より、常に古いものとして扱う
+        updatedAt: 0,
         date,
         type: r.type,
         amount: r.amount,

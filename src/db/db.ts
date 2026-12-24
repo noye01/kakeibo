@@ -1,6 +1,55 @@
-import Dexie, { type EntityTable } from 'dexie'
+import Dexie, { type DBCore, type DBCoreMutateRequest, type EntityTable, type Table } from 'dexie'
 import { defaultCategories } from '../domain/defaults'
+import { SYNC_KINDS, type SyncKind } from '../domain/sync'
 import type { Category, InboxItem, MerchantRule, RecurringRule, Transaction } from '../domain/types'
+
+/** 未送信の変更があるレコード。内容は送信時に各テーブルから読む */
+export interface OutboxEntry {
+  kind: SyncKind
+  id: string
+}
+
+/** 家計簿サーバーとの同期の状態。端末を登録するまで存在しない */
+export interface SyncState {
+  key: 'sync'
+  /** 初回の同期が済むまで null */
+  serverId: string | null
+  cursor: number
+  /** この端末の利用者名 */
+  member: string
+  lastSyncAt: number | null
+  /** サーバー側で登録が取り消された */
+  revoked: boolean
+}
+
+const isSynced = (table: string): table is SyncKind => (SYNC_KINDS as readonly string[]).includes(table)
+
+/** 同期対象への書き込みを、書き込みと同じトランザクションで outbox に記録する */
+const recordChanges = (down: DBCore) => ({
+  transaction: ((stores, mode, options) =>
+    down.transaction(
+      mode === 'readwrite' && stores.some(isSynced) ? [...new Set([...stores, 'outbox'])] : stores,
+      mode,
+      options,
+    )) satisfies DBCore['transaction'],
+  table: (name: string) => {
+    const table = down.table(name)
+    if (!isSynced(name)) return table
+    return {
+      ...table,
+      mutate: async (req: DBCoreMutateRequest) => {
+        const res = await table.mutate(req)
+        if ((req.type === 'add' || req.type === 'put') && req.values.length > 0)
+          await down.table('outbox').mutate({
+            type: 'put',
+            trans: req.trans,
+            values: (req.values as Array<{ id: string }>).map(({ id }) => ({ kind: name, id })),
+          })
+        return res
+      },
+    }
+  },
+})
 
 export class KakeiboDB extends Dexie {
   transactions!: EntityTable<Transaction, 'id'>
@@ -8,6 +57,8 @@ export class KakeiboDB extends Dexie {
   recurringRules!: EntityTable<RecurringRule, 'id'>
   inboxItems!: EntityTable<InboxItem, 'id'>
   merchantRules!: EntityTable<MerchantRule, 'id'>
+  outbox!: Table<OutboxEntry, [SyncKind, string]>
+  meta!: EntityTable<SyncState, 'key'>
 
   constructor(name = 'kakeibo') {
     super(name)
@@ -21,6 +72,8 @@ export class KakeiboDB extends Dexie {
       inboxItems: 'id, status, date, transactionId',
       merchantRules: 'id',
     })
+    this.version(3).stores({ outbox: '[kind+id]', meta: 'key' })
+    this.use({ stack: 'dbcore', name: 'outbox', create: recordChanges })
     this.on('populate', (tx) => {
       tx.table('categories').bulkAdd(defaultCategories())
     })

@@ -1,0 +1,185 @@
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Store } from '../server/store'
+import { KakeiboDB } from '../src/db/db'
+import { createRepository, type Repository } from '../src/db/repository'
+import type { SyncRequest } from '../src/domain/sync'
+import { registerMember, syncAll, SyncError, type Send } from '../src/sync/engine'
+
+let now = 1000
+const clock = () => ++now
+let store: Store
+
+interface Phone {
+  db: KakeiboDB
+  repo: Repository
+  send: Send
+  sync: () => Promise<void>
+}
+const phones: Phone[] = []
+
+const addPhone = async (member: string): Promise<Phone> => {
+  const db = new KakeiboDB(`sync-${Math.random()}`)
+  const { token } = store.addDevice(member, member)
+  // 実際の通信と同じく、JSON を経由させる
+  const send: Send = async (_path, body) => {
+    const device = store.findDeviceByToken(token)
+    if (!device) return { status: 401, body: {} }
+    return { status: 200, body: JSON.parse(JSON.stringify(store.sync(device, JSON.parse(JSON.stringify(body)) as SyncRequest))) }
+  }
+  await registerMember(db, member)
+  const phone = { db, repo: createRepository(db, clock), send, sync: () => syncAll(db, send, clock) }
+  phones.push(phone)
+  return phone
+}
+
+const dump = async ({ db }: Phone) =>
+  Object.fromEntries(
+    await Promise.all(
+      [db.transactions, db.categories, db.recurringRules, db.inboxItems, db.merchantRules].map(async (t) => [t.name, await t.toArray()]),
+    ),
+  )
+
+const input = { date: '2026-12-15', type: 'expense' as const, amount: 500, categoryId: 'cat-food', memo: '昼食' }
+const rule = { dayOfMonth: 1, type: 'expense' as const, amount: 1000, categoryId: 'cat-telecom', memo: '携帯', active: true }
+
+beforeEach(() => {
+  store = new Store(':memory:', clock)
+})
+afterEach(async () => {
+  for (const p of phones.splice(0)) await p.db.delete()
+  store.close()
+})
+
+describe('同期', () => {
+  it('登録前の入力も含めて 2 台が同じ内容になり、入力者が残る', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.db.meta.clear()
+    const id = await a.repo.addTransaction(input)
+    await registerMember(a.db, 'A')
+    await b.repo.addTransaction({ ...input, amount: 800 })
+    await a.sync()
+    await b.sync()
+    await a.sync()
+    expect(await dump(a)).toEqual(await dump(b))
+    expect((await b.db.transactions.get(id))?.createdBy).toBe('A')
+    expect((await a.db.transactions.toArray()).map((t) => t.createdBy).sort()).toEqual(['A', 'B'])
+    expect(await a.db.outbox.count()).toBe(0)
+    expect((await a.db.meta.get('sync'))?.lastSyncAt).toBeGreaterThan(0)
+  })
+
+  it('オフライン中の編集と削除が、合流後に新しい方へ収束する', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    const x = await a.repo.addTransaction(input)
+    const y = await a.repo.addTransaction(input)
+    await a.sync()
+    await b.sync()
+    await a.repo.updateTransaction(x, { ...input, amount: 1 })
+    await b.repo.updateTransaction(x, { ...input, amount: 2 })
+    await b.repo.deleteTransaction(y)
+    await a.repo.updateTransaction(y, { ...input, amount: 3 })
+    await b.sync()
+    await a.sync()
+    await b.sync()
+    expect(await dump(a)).toEqual(await dump(b))
+    expect((await a.db.transactions.get(x))?.amount).toBe(2)
+    expect(await a.db.transactions.get(y)).toMatchObject({ amount: 3, deletedAt: null })
+  })
+
+  it('updatedAt が同じで内容が違う場合は、サーバーの内容にそろう', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    const id = await a.repo.addTransaction(input)
+    await a.sync()
+    await b.sync()
+    const t = (await a.db.transactions.get(id))!
+    await a.db.transactions.put({ ...t, amount: 10, updatedAt: 9999 })
+    await b.db.transactions.put({ ...t, amount: 20, updatedAt: 9999 })
+    await b.sync()
+    await a.sync()
+    await b.sync()
+    expect(await dump(a)).toEqual(await dump(b))
+    expect((await a.db.transactions.get(id))?.amount).toBe(20)
+  })
+
+  it('同じ定期取引を 2 台で生成しても 1 件になり、相手のルール編集と取引の削除を上書きしない', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.repo.saveRecurringRule(rule)
+    await a.sync()
+    await b.sync()
+    const r = (await a.db.recurringRules.toArray())[0]!
+    await a.repo.saveRecurringRule({ ...r, amount: 2000 })
+    await a.repo.applyRecurring('2026-12-15')
+    const [tx] = await a.db.transactions.toArray()
+    await a.repo.deleteTransaction(tx!.id)
+    expect(await b.repo.applyRecurring('2026-12-20')).toBe(1)
+    await b.sync()
+    await a.sync()
+    await b.sync()
+    expect(await dump(a)).toEqual(await dump(b))
+    const all = await b.db.transactions.toArray()
+    expect(all).toHaveLength(1)
+    expect(all[0]!.deletedAt).not.toBeNull()
+    expect((await b.db.recurringRules.toArray())[0]).toMatchObject({ amount: 2000, lastGenerated: '2026-12' })
+    expect(await b.repo.applyRecurring('2026-12-25')).toBe(0)
+  })
+
+  it('サーバーのデータが空になったら、両方の端末の全件で復元する', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.repo.addTransaction(input)
+    await a.sync()
+    await b.sync()
+    store.db.exec('DELETE FROM records')
+    store.setMeta('serverId', 'restored')
+    await b.repo.addTransaction(input)
+    await a.sync()
+    await b.sync()
+    await a.sync()
+    expect(await dump(a)).toEqual(await dump(b))
+    expect(await a.db.transactions.count()).toBe(2)
+  })
+
+  it('届かなかった変更は残り、次の同期で送る。送信中の編集も失わない', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.sync()
+    const id = await a.repo.addTransaction(input)
+    await expect(syncAll(a.db, async () => { throw new Error('timeout') })).rejects.toMatchObject({ reason: 'offline' })
+    expect(await a.db.outbox.count()).toBe(1)
+    let edited = false
+    await syncAll(a.db, async (path, body) => {
+      const res = await a.send(path, body)
+      if (!edited) {
+        edited = true
+        await a.repo.updateTransaction(id, { ...input, amount: 900 })
+      }
+      return res
+    })
+    await b.sync()
+    expect((await b.db.transactions.get(id))?.amount).toBe(900)
+  })
+
+  it('登録を取り消された端末は、データを残したまま同期を止める', async () => {
+    const a = await addPhone('A')
+    await a.repo.addTransaction(input)
+    store.removeDevice(store.listDevices()[0]!.id)
+    await expect(a.sync()).rejects.toBeInstanceOf(SyncError)
+    expect((await a.db.meta.get('sync'))?.revoked).toBe(true)
+    expect(await a.db.transactions.count()).toBe(1)
+  })
+
+  it('1 回の上限を超える件数も、すべて送受信する', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.db.transactions.bulkAdd(
+      Array.from({ length: 2500 }, (_, i) => ({ ...input, id: `t${i}`, createdAt: 1, updatedAt: 1, deletedAt: null })),
+    )
+    await a.sync()
+    await b.sync()
+    expect(await b.db.transactions.count()).toBe(2500)
+  })
+})

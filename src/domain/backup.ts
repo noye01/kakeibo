@@ -40,7 +40,8 @@ export const isTransaction = (v: unknown): v is Transaction =>
   isNum(v.createdAt) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt) &&
-  (v.unconfirmed === undefined || typeof v.unconfirmed === 'boolean')
+  (v.unconfirmed === undefined || typeof v.unconfirmed === 'boolean') &&
+  (v.createdBy === undefined || isStr(v.createdBy))
 
 export const isCategory = (v: unknown): v is Category =>
   isObj(v) &&
@@ -132,19 +133,20 @@ export const parseBackup = (json: string): ParseResult => {
   }
 }
 
-/** ID 単位の last-write-wins。updatedAt が同値なら既存を残す */
+/** ID 単位のマージ。既定は last-write-wins で、updatedAt が同値なら既存を残す */
 export const mergeById = <T extends { id: string; updatedAt: number }>(
   current: readonly T[],
   incoming: readonly T[],
+  merge: (cur: T, inc: T) => T = (cur, inc) => (inc.updatedAt > cur.updatedAt ? inc : cur),
 ): { merged: T[]; changed: T[] } => {
   const map = new Map(current.map((r) => [r.id, r]))
   const changed: T[] = []
   for (const r of incoming) {
     const cur = map.get(r.id)
-    if (!cur || r.updatedAt > cur.updatedAt) {
-      map.set(r.id, r)
-      changed.push(r)
-    }
+    const next = cur ? merge(cur, r) : r
+    if (next === cur) continue
+    map.set(r.id, next)
+    changed.push(next)
   }
   return { merged: [...map.values()], changed }
 }

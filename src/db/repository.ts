@@ -1,6 +1,7 @@
 import { v7 as uuidv7 } from 'uuid'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
-import { generateRecurring } from '../domain/recurring'
+import { generateRecurring, isRecurringId } from '../domain/recurring'
+import { maxMonth, mergeRecord, type SyncKind } from '../domain/sync'
 import {
   findSamePayment,
   guessCategory,
@@ -37,6 +38,12 @@ export interface IngestSummary {
 export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) => {
   /** 端末の時計が戻っていても、編集後の updatedAt が必ず前の値より大きくなるようにする */
   const after = (prev: number | undefined) => Math.max(clock(), (prev ?? 0) + 1)
+
+  /** 入力者として記録する、この端末の利用者名 */
+  const createdBy = async (): Promise<Pick<Transaction, 'createdBy'>> => {
+    const member = (await db.meta.get('sync'))?.member
+    return member ? { createdBy: member } : {}
+  }
 
   /** 使用できるカテゴリを返す。削除済みなら「その他」、それも無ければ先頭の支出カテゴリ */
   const usableCategory = async (id: string): Promise<string> => {
@@ -85,6 +92,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       categoryId,
       memo: item.merchant,
       createdAt: prev?.createdAt ?? clock(),
+      ...(prev ? prev.createdBy !== undefined && { createdBy: prev.createdBy } : await createdBy()),
       updatedAt: after(prev?.updatedAt),
       deletedAt: null,
       unconfirmed,
@@ -121,7 +129,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     async addTransaction(input: TxInput): Promise<string> {
       const now = clock()
       const id = uuidv7()
-      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null })
+      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null, ...(await createdBy()) })
       return id
     },
 
@@ -155,7 +163,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     /** 決済通知を取り込む。同じ通知を何度渡しても結果は変わらない */
     async ingestNotices(notices: readonly RawNotice[]): Promise<IngestSummary> {
       const out: IngestSummary = { accepted: 0, pending: 0, merged: 0 }
-      await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
+      await db.transaction('rw', [db.transactions, db.categories, db.inboxItems, db.merchantRules, db.meta], async () => {
         for (const n of [...notices].sort((a, b) => a.postedAt - b.postedAt)) {
           const p = parseNotice(n)
           if (!p) continue
@@ -196,7 +204,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
 
     /** 確認待ちの記録を登録する */
     async acceptInboxItem(id: string, amount: number, categoryId: string): Promise<void> {
-      await db.transaction('rw', db.transactions, db.inboxItems, db.merchantRules, async () => {
+      await db.transaction('rw', [db.transactions, db.inboxItems, db.merchantRules, db.meta], async () => {
         const item = await db.inboxItems.get(id)
         if (item?.status !== 'pending') return
         await accept(item, amount, categoryId, false)
@@ -214,7 +222,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
 
     /** 自動でまとめた記録を、別の支払いとして登録し直す */
     async unmergeInboxItem(id: string): Promise<void> {
-      await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
+      await db.transaction('rw', [db.transactions, db.categories, db.inboxItems, db.merchantRules, db.meta], async () => {
         const item = await db.inboxItems.get(id)
         if (item?.status !== 'merged' || item.amount === null) return
         const { categoryId, learned } = await resolveCategory(item.merchant)
@@ -258,11 +266,12 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       },
     ): Promise<void> {
       const id = r.id ?? uuidv7()
+      const prev = await db.recurringRules.get(id)
       await db.recurringRules.put({
         ...r,
         id,
-        lastGenerated: r.lastGenerated ?? null,
-        updatedAt: after((await db.recurringRules.get(id))?.updatedAt),
+        lastGenerated: maxMonth(r.lastGenerated ?? null, prev?.lastGenerated ?? null),
+        updatedAt: after(prev?.updatedAt),
         deletedAt: null,
       })
     },
@@ -278,12 +287,13 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         const rules = await db.recurringRules.toArray()
         const gen = generateRecurring(rules, today)
         const now = clock()
-        await db.transactions.bulkAdd(
-          gen.transactions.map((t) => ({ ...t, id: uuidv7(), createdAt: now, updatedAt: now })),
-        )
-        for (const [id, ym] of gen.lastGenerated)
-          await db.recurringRules.update(id, { lastGenerated: ym, updatedAt: now })
-        return gen.transactions.length
+        // 相手の端末が生成した分は、削除済みを含めて作り直さない
+        const existing = await db.transactions.bulkGet(gen.transactions.map((t) => t.id))
+        const added = gen.transactions.filter((_, i) => !existing[i]).map((t) => ({ ...t, createdAt: now }))
+        await db.transactions.bulkAdd(added)
+        // updatedAt は変えない。自動生成が、相手によるルールの編集を上書きしないようにするため
+        for (const [id, ym] of gen.lastGenerated) await db.recurringRules.update(id, { lastGenerated: ym })
+        return added.length
       })
     },
 
@@ -299,22 +309,28 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     },
 
     async importBackup(b: Backup): Promise<ImportSummary> {
-      const tables = [db.transactions, db.categories, db.recurringRules, db.inboxItems, db.merchantRules]
+      const tables = [db.transactions, db.categories, db.recurringRules, db.inboxItems, db.merchantRules, db.meta]
       return db.transaction('rw', tables, async () => {
         const apply = async <T extends { id: string; updatedAt: number }>(
+          kind: SyncKind,
           table: { toArray(): Promise<T[]>; bulkPut(items: T[]): Promise<unknown> },
           incoming: T[],
         ) => {
-          const { changed } = mergeById(await table.toArray(), incoming)
+          const { changed } = mergeById(await table.toArray(), incoming, (cur, inc) => mergeRecord(kind, cur, inc))
           await table.bulkPut(changed)
           return changed.length
         }
-        await apply<InboxItem>(db.inboxItems, b.inboxItems)
-        await apply<MerchantRule>(db.merchantRules, b.merchantRules)
+        await apply<InboxItem>('inboxItems', db.inboxItems, b.inboxItems)
+        await apply<MerchantRule>('merchantRules', db.merchantRules, b.merchantRules)
+        const by = await createdBy()
         return {
-          transactions: await apply<Transaction>(db.transactions, b.transactions),
-          categories: await apply<Category>(db.categories, b.categories),
-          recurringRules: await apply<RecurringRule>(db.recurringRules, b.recurringRules),
+          transactions: await apply<Transaction>(
+            'transactions',
+            db.transactions,
+            b.transactions.map((t) => (isRecurringId(t.id) ? t : { ...by, ...t })),
+          ),
+          categories: await apply<Category>('categories', db.categories, b.categories),
+          recurringRules: await apply<RecurringRule>('recurringRules', db.recurringRules, b.recurringRules),
         }
       })
     },
