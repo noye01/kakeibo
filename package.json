@@ -6,14 +6,18 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "lint": "oxlint src tests e2e",
+    "build:server": "vite build -c vite.server.config.ts",
+    "server": "node dist-server/server.mjs",
+    "lint": "oxlint src server tests e2e",
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "acme-client": "^5.4.0",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "uuid": "^14.0.3"

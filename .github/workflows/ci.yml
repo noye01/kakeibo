@@ -25,6 +25,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm run build:server
       - run: npx playwright install --with-deps chromium webkit
       - name: E2E (iPhone は WebKit、デスクトップは Chromium)
         run: npm run test:e2e

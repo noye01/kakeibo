@@ -18,6 +18,7 @@ TypeScript (strict) / React / Vite / Dexie.js (IndexedDB) / vite-plugin-pwa (Wor
 src/domain/   純粋関数 (集計・日付・金額・バックアップ検証・CSV・定期取引)
 src/db/       Dexie スキーマとリポジトリ
 src/ui/       画面コンポーネント
+server/       家計簿サーバー (同期 API・端末の登録・証明書・通知・管理画面)
 tests/        Vitest (ドメイン・リポジトリ)
 e2e/          Playwright (登録〜レポート、編集削除、オフライン、バックアップ、外部通信なし)
 ```
@@ -33,6 +34,19 @@ npm run build        # dist/ に出力。サブパス配信時は BASE_PATH=/kak
 
 ## 配信
 `main` への push で GitHub Actions (`.github/workflows/ci.yml`) が lint・単体テスト・E2E (WebKit / Chromium) を実行し、成功時に GitHub Pages へ配信する。リポジトリの Settings > Pages で Source を「GitHub Actions」にしておくこと。
+
+## 家計簿サーバー (開発中)
+複数の端末で同じ家計簿を共有するための、自宅 PC 用サーバー。自宅の LAN 内だけで動作し、PWA の配信・同期・同期通知・バックアップを行う。端末側の同期はまだ実装していない。
+
+```sh
+npm run build && npm run build:server
+npm run server       # 管理画面 http://127.0.0.1:8788/ で DuckDNS の名前とトークンを設定する
+```
+
+- `data/` に設定・証明書・SQLite・日次バックアップ (30 世代) を保存する。場所は `KAKEIBO_DATA_DIR` で変更できる
+- PC の LAN 内アドレスを DuckDNS に登録し、Let's Encrypt の証明書を DNS-01 で取得・更新する。ポート開放は不要
+- 同期通知は本文が空の Web Push で、家計データを含まない
+- 復元: サーバーを止めて `node dist-server/server.mjs restore data/backups/<ファイル>`
 
 ## プライバシー
 - CSP で通信先を自オリジンに限定 (`connect-src 'self'`)。外部フォント・CDN・解析タグなし
