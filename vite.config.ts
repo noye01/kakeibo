@@ -5,11 +5,14 @@ import { VitePWA } from 'vite-plugin-pwa'
 // 配信先のサブパス (例: GitHub Pages の /kakeibo/) は BASE_PATH で指定する
 const base = process.env.BASE_PATH ?? '/'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base,
+  // Android 版の画面は APK に同梱する (android/app/build.gradle.kts が参照する)
+  build: { outDir: mode === 'android' ? 'dist-android' : 'dist' },
   plugins: [
     react(),
     VitePWA({
+      disable: mode === 'android',
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
@@ -31,4 +34,4 @@ export default defineConfig({
       workbox: { globPatterns: ['**/*.{js,css,html,png}'] },
     }),
   ],
-})
+}))

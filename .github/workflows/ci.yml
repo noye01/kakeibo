@@ -37,6 +37,48 @@ jobs:
         with:
           path: dist
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: npm ci
+      # APK では画面をオリジン直下に置くため、Pages 用の BASE_PATH は使わない
+      - run: npm run build:android
+        env:
+          BASE_PATH: /
+      - name: APK のビルドと Lint
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease assembleDebug assembleDebugAndroidTest lintRelease
+      # 署名鍵は CI に置かない。未署名の APK を保存し、署名は手元で行う
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kakeibo-unsigned-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          retention-days: 7
+      - name: エミュレーターで KVM を使えるようにする
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 端末テスト (通知の読み取りから画面への反映まで)
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          working-directory: android
+          script: ./gradlew --no-daemon connectedDebugAndroidTest
+
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: test

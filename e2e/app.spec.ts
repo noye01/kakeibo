@@ -79,3 +79,34 @@ test('外部ホストへの通信が発生しない', async ({ page }) => {
   for (const tab of [/履歴/, /レポート/, /設定/]) await page.getByRole('button', { name: tab }).click()
   expect(external).toEqual([])
 })
+
+test('Android 版: 決済通知を自動で登録し、カテゴリの修正を次回から適用する', async ({ page }) => {
+  await page.addInitScript(() => {
+    const notice = (id: string, amount: number) => ({
+      id, packageName: 'jp.ne.paypay.android.app', title: '取引が完了しました',
+      text: `金額:${amount}円\n店舗名:架空の長い名前の専門店 渋谷スクエア東口店\n取引番号:${id}`, postedAt: Date.now(),
+    })
+    let pending = [notice('T1', 1200)]
+    Object.assign(window, {
+      pushNotice: (id: string, amount: number) => { pending.push(notice(id, amount)); window.dispatchEvent(new Event('kakeibo:notice')) },
+      KakeiboNative: {
+        pendingNotices: () => JSON.stringify(pending),
+        ackNotices: (ids: string) => { pending = pending.filter((n) => !(JSON.parse(ids) as string[]).includes(n.id)) },
+        hasNoticeAccess: () => true,
+      },
+    })
+  })
+  await page.goto('./')
+  const panel = page.locator('.inbox')
+  await expect(panel).toContainText('架空の長い名前の専門店 渋谷スクエア東口店')
+  await expect(panel).toContainText('¥1,200')
+  // 長い店名でも画面の横幅からはみ出さない
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await panel.getByRole('combobox', { name: 'カテゴリ' }).selectOption({ label: '娯楽' })
+  await expect(panel).toHaveCount(0)
+
+  await page.evaluate(() => (window as unknown as { pushNotice(id: string, a: number): void }).pushNotice('T2', 800))
+  await page.getByRole('button', { name: /レポート/ }).click()
+  await expect(page.locator('.cat-bars')).toContainText('娯楽')
+  await expect(page.locator('.summary')).toContainText('¥2,000')
+})

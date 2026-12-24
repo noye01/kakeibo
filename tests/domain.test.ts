@@ -59,8 +59,14 @@ const t = (p: Partial<Transaction>): Transaction => ({
 })
 
 describe('backup', () => {
+  it('version 1 のファイルを読み込める', () => {
+    const { backup } = parseBackup('{"format":"kakeibo-backup","version":1,"exportedAt":1,"transactions":[],"categories":[],"recurringRules":[]}')
+    expect(backup.inboxItems).toEqual([])
+    expect(backup.merchantRules).toEqual([])
+  })
+
   it('ラウンドトリップし、不正レコードは除外件数に数える', () => {
-    const b = buildBackup({ transactions: [t({})], categories: defaultCategories(), recurringRules: [] }, 5)
+    const b = buildBackup({ transactions: [t({})], categories: defaultCategories(), recurringRules: [], inboxItems: [], merchantRules: [] }, 5)
     const json = JSON.stringify({ ...b, transactions: [...b.transactions, { ...t({}), amount: -1 }, 'x'] })
     const r = parseBackup(json)
     expect(r.backup.transactions).toEqual([t({})])

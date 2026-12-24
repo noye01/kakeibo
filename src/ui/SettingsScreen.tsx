@@ -5,12 +5,15 @@ import { transactionsToCsv } from '../domain/csv'
 import { currentYearMonth, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
 import type { Category, TxType } from '../domain/types'
+import { native } from '../native'
 import { useCategories, useRecurringRules } from './hooks'
 import { repo } from './repo'
 
 const LAST_BACKUP_KEY = 'kakeibo.lastBackupAt'
 
 const download = (filename: string, content: string, type: string) => {
+  // Android の WebView は blob URL のダウンロードに対応しないため、ネイティブ側の保存画面を使う
+  if (native) return native.saveFile(filename, type, content)
   const url = URL.createObjectURL(new Blob([content], { type }))
   const a = document.createElement('a')
   a.href = url
@@ -22,11 +25,45 @@ const download = (filename: string, content: string, type: string) => {
 export function SettingsScreen() {
   return (
     <section>
+      {native && <AutoRecordSection />}
       <BackupSection />
       <CategorySection type="expense" />
       <CategorySection type="income" />
       <RecurringSection />
     </section>
+  )
+}
+
+function AutoRecordSection() {
+  const [granted, setGranted] = useState(() => native?.hasNoticeAccess() ?? false)
+
+  useEffect(() => {
+    const refresh = () => setGranted(native?.hasNoticeAccess() ?? false)
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
+  return (
+    <div className="card">
+      <h3>支払いの自動記録</h3>
+      <p className="note">
+        PayPay、Vpass、三井住友銀行のアプリの決済通知だけを読み取ります。ほかの通知は保存しません。このアプリはインターネットに接続しません。
+      </p>
+      <p>{granted ? '通知へのアクセス: 許可済み' : '通知へのアクセスが許可されていないため、自動記録は停止しています。'}</p>
+      <div className="row-actions">
+        <button type="button" onClick={() => native?.openNoticeSettings()}>通知へのアクセスを設定</button>
+        {!granted && <button type="button" onClick={() => native?.openAppSettings()}>アプリ情報を開く</button>}
+      </div>
+      {!granted && (
+        <p className="note">
+          「制限付き設定」と表示されて許可できない場合は、アプリ情報の右上のメニューから「制限付き設定を許可」を選び、もう一度設定してください。
+        </p>
+      )}
+    </div>
   )
 }
 
