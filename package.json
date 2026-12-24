@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:server": "vite build -c vite.server.config.ts",
+    "build:sea": "node scripts/build-sea.mjs",
     "server": "node dist-server/server.mjs",
     "lint": "oxlint src server tests e2e",
     "preview": "vite preview",

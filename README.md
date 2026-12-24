@@ -43,6 +43,7 @@ npm run build && npm run build:server
 npm run server       # 管理画面 http://127.0.0.1:8788/ で DuckDNS の名前とトークンを設定する
 ```
 
+- Windows では `npm run build:sea` (Node.js 26 以降) で作る `kakeibo-server.exe` を実行すると、自動起動とファイアウォールを設定して管理画面を開く。`kakeibo-server.exe uninstall` で削除する (家計データは `%ProgramData%\Kakeibo` に残る)
 - `data/` に設定・証明書・SQLite・日次バックアップ (30 世代) を保存する。場所は `KAKEIBO_DATA_DIR` で変更できる
 - PC の LAN 内アドレスを DuckDNS に登録し、Let's Encrypt の証明書を DNS-01 で取得・更新する。ポート開放は不要
 - 同期通知は本文が空の Web Push で、家計データを含まない
