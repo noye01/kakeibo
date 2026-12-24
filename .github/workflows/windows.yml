@@ -1,0 +1,48 @@
+name: Windows installer
+
+on:
+  push:
+    paths: ['server/**', 'src/**', 'scripts/**', 'package-lock.json', 'vite*.config.ts', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:home
+      - run: npm run build:server
+      - run: npm run build:sea
+      - name: インストール、動作、削除を確認
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Test-Admin { (Invoke-WebRequest http://127.0.0.1:8788/ -MaximumRetryCount 20 -RetryIntervalSec 1).Content -match 'DuckDNS' }
+          $exe = 'dist-server/kakeibo-server.exe'
+          & $exe install; if ($LASTEXITCODE) { throw 'install' }
+          if (-not (Test-Admin)) { throw '管理画面が開かない' }
+          & $exe install; if ($LASTEXITCODE) { throw '上書き install' }
+          if (-not (Test-Admin)) { throw '更新後に管理画面が開かない' }
+          $task = Get-ScheduledTask KakeiboServer
+          if ($task.State -ne 'Running') { throw "タスクの状態: $($task.State)" }
+          $rule = Get-NetFirewallRule -Name KakeiboServer | Get-NetFirewallAddressFilter
+          if ($rule.RemoteAddress -ne 'LocalSubnet') { throw 'ファイアウォールの範囲' }
+          Get-Content "$env:ProgramData/Kakeibo/server.log"
+          icacls "$env:ProgramData/Kakeibo"
+          & $exe uninstall; if ($LASTEXITCODE) { throw 'uninstall' }
+          if (Get-ScheduledTask KakeiboServer -ErrorAction SilentlyContinue) { throw 'タスクが残っている' }
+          if (-not (Test-Path "$env:ProgramData/Kakeibo/kakeibo.sqlite")) { throw 'データが消えた' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kakeibo-server-windows
+          path: dist-server/kakeibo-server.exe

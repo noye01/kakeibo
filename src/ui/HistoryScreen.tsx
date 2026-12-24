@@ -3,7 +3,7 @@ import { filterTransactions } from '../domain/aggregate'
 import { currentYearMonth } from '../domain/date'
 import { formatYen } from '../domain/money'
 import type { Transaction } from '../domain/types'
-import { useCategories, useTransactionsBetween } from './hooks'
+import { useCategories, useCategoryNames, useTransactionsBetween } from './hooks'
 import { MonthNav } from './MonthNav'
 import { TxForm } from './TxForm'
 
@@ -14,7 +14,7 @@ export function HistoryScreen() {
   const [editing, setEditing] = useState<Transaction | null>(null)
   const categories = useCategories()
   const txs = useTransactionsBetween(`${month}-01`, `${month}-31`)
-  const names = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories])
+  const names = useCategoryNames()
   const rows = useMemo(() => filterTransactions(txs, { text, categoryId }), [txs, text, categoryId])
 
   const groups = useMemo(() => {
@@ -51,8 +51,8 @@ export function HistoryScreen() {
             {list.map((t) => (
               <li key={t.id}>
                 <button type="button" onClick={() => setEditing(t)}>
-                  <span className="cat">{names.get(t.categoryId) ?? '(未分類)'}</span>
-                  <span className="memo">{t.memo}</span>
+                  <span className="cat">{names.get(t.categoryId) ?? '(未分類)'}{t.unconfirmed && <small className="unconfirmed">未確認</small>}</span>
+                  <span className="memo">{t.createdBy && <small className="by">{t.createdBy}</small>}{t.memo}</span>
                   <span className={`amt ${t.type}`}>
                     {t.type === 'income' ? '+' : '-'}{formatYen(t.amount)}
                   </span>

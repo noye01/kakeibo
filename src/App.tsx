@@ -1,9 +1,15 @@
 import { useEffect, useState } from 'react'
-import { today } from './domain/date'
+import { startNoticeIngestion } from './native'
+import { sharing, startSync } from './sync/client'
 import { HistoryScreen } from './ui/HistoryScreen'
+import { useInbox } from './ui/hooks'
+import { InboxPanel } from './ui/InboxPanel'
+import { PairCard } from './ui/PairCard'
+import { PushPrompt } from './ui/PushRow'
 import { ReportScreen } from './ui/ReportScreen'
 import { repo } from './ui/repo'
 import { SettingsScreen } from './ui/SettingsScreen'
+import { SyncBar } from './ui/SyncBar'
 import { TxForm } from './ui/TxForm'
 
 const icon = (d: string) => (
@@ -24,14 +30,22 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('input')
 
   useEffect(() => {
-    repo.applyRecurring(today()).catch(console.error)
+    const stops = [startSync(), startNoticeIngestion(repo)]
+    return () => stops.forEach((stop) => stop())
   }, [])
+
+  const inbox = useInbox()
+  const todo = inbox.unconfirmed.length + inbox.pending.length
 
   return (
     <div className="app">
       <main>
+        {sharing && <SyncBar />}
+        {sharing && <PairCard />}
+        {sharing && <PushPrompt />}
         {tab === 'input' && (
           <section>
+            <InboxPanel {...inbox} />
             <h2 className="screen-title">記録する</h2>
             <TxForm />
           </section>
@@ -45,6 +59,7 @@ export default function App() {
           <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
             {t.icon}
             {t.label}
+            {t.id === 'input' && todo > 0 && <span className="badge" aria-label={`確認待ち ${todo} 件`}>{todo}</span>}
           </button>
         ))}
       </nav>

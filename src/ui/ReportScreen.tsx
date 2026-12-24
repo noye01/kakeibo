@@ -3,14 +3,14 @@ import { expenseChangeRatio, monthlyTrend, summarizeMonth } from '../domain/aggr
 import { addMonths, currentYearMonth } from '../domain/date'
 import { formatSignedYen, formatYen } from '../domain/money'
 import type { MonthTotals } from '../domain/aggregate'
-import { useCategories, useTransactionsBetween } from './hooks'
+import { useAllCategories, useTransactionsBetween } from './hooks'
 import { MonthNav } from './MonthNav'
 
 const pct = (r: number) => `${(r * 100).toFixed(1)}%`
 
 export function ReportScreen() {
   const [month, setMonth] = useState(currentYearMonth())
-  const categories = useCategories()
+  const categories = useAllCategories()
   const from = addMonths(month, -11)
   const txs = useTransactionsBetween(`${from}-01`, `${month}-31`)
 

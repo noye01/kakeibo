@@ -1,20 +1,79 @@
-import Dexie, { type EntityTable } from 'dexie'
+import Dexie, { type DBCore, type DBCoreMutateRequest, type EntityTable, type Table } from 'dexie'
 import { defaultCategories } from '../domain/defaults'
-import type { Category, RecurringRule, Transaction } from '../domain/types'
+import { SYNC_KINDS, type SyncKind } from '../domain/sync'
+import type { Category, InboxItem, MerchantRule, RecurringRule, Transaction } from '../domain/types'
+
+/** 未送信の変更があるレコード。内容は送信時に各テーブルから読む */
+export interface OutboxEntry {
+  kind: SyncKind
+  id: string
+}
+
+/** 家計簿サーバーとの同期の状態。端末を登録するまで存在しない */
+export interface SyncState {
+  key: 'sync'
+  /** 初回の同期が済むまで null */
+  serverId: string | null
+  cursor: number
+  /** この端末の利用者名 */
+  member: string
+  lastSyncAt: number | null
+  /** サーバー側で登録が取り消された */
+  revoked: boolean
+}
+
+const isSynced = (table: string): table is SyncKind => (SYNC_KINDS as readonly string[]).includes(table)
+
+/** 同期対象への書き込みを、書き込みと同じトランザクションで outbox に記録する */
+const recordChanges = (down: DBCore) => ({
+  transaction: ((stores, mode, options) =>
+    down.transaction(
+      mode === 'readwrite' && stores.some(isSynced) ? [...new Set([...stores, 'outbox'])] : stores,
+      mode,
+      options,
+    )) satisfies DBCore['transaction'],
+  table: (name: string) => {
+    const table = down.table(name)
+    if (!isSynced(name)) return table
+    return {
+      ...table,
+      mutate: async (req: DBCoreMutateRequest) => {
+        const res = await table.mutate(req)
+        if ((req.type === 'add' || req.type === 'put') && req.values.length > 0)
+          await down.table('outbox').mutate({
+            type: 'put',
+            trans: req.trans,
+            values: (req.values as Array<{ id: string }>).map(({ id }) => ({ kind: name, id })),
+          })
+        return res
+      },
+    }
+  },
+})
 
 export class KakeiboDB extends Dexie {
   transactions!: EntityTable<Transaction, 'id'>
   categories!: EntityTable<Category, 'id'>
   recurringRules!: EntityTable<RecurringRule, 'id'>
+  inboxItems!: EntityTable<InboxItem, 'id'>
+  merchantRules!: EntityTable<MerchantRule, 'id'>
+  outbox!: Table<OutboxEntry, [SyncKind, string]>
+  meta!: EntityTable<SyncState, 'key'>
 
   constructor(name = 'kakeibo') {
     super(name)
-    // スキーマ変更時は version(2) を追加し upgrade() で移行する
+    // スキーマ変更時は version を追加し、既存データの変換が要る場合は upgrade() で移行する
     this.version(1).stores({
       transactions: 'id, date, categoryId, updatedAt',
       categories: 'id, sortOrder',
       recurringRules: 'id',
     })
+    this.version(2).stores({
+      inboxItems: 'id, status, date, transactionId',
+      merchantRules: 'id',
+    })
+    this.version(3).stores({ outbox: '[kind+id]', meta: 'key' })
+    this.use({ stack: 'dbcore', name: 'outbox', create: recordChanges })
     this.on('populate', (tx) => {
       tx.table('categories').bulkAdd(defaultCategories())
     })
@@ -22,10 +81,3 @@ export class KakeiboDB extends Dexie {
 }
 
 export const db = new KakeiboDB()
-
-/** ブラウザにストレージの永続化を要求する (iOS のホーム画面アプリ以外での削除対策) */
-export const requestPersistentStorage = async (): Promise<boolean> => {
-  if (!navigator.storage?.persist) return false
-  if (await navigator.storage.persisted()) return true
-  return navigator.storage.persist()
-}

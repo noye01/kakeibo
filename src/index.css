@@ -144,3 +144,27 @@ button.danger { color: var(--expense); }
 .rule-list li { display: grid; grid-template-columns: auto 1fr auto auto auto; gap: 8px; align-items: center; font-size: 0.875rem; }
 .add-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .rule-form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+/* 自動記録の確認 */
+.inbox .inbox-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.inbox li { border-top: 1px solid var(--border); padding-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.inbox .inbox-head { display: flex; gap: 10px; align-items: baseline; }
+.inbox .inbox-head .memo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox .inbox-actions { display: flex; gap: 8px; }
+.inbox .inbox-actions select { flex: 1; }
+.inbox .raw { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; margin: 6px 0 0; }
+.inbox h4 { margin: 14px 0 8px; font-size: 0.875rem; }
+.unconfirmed { color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 0 4px; margin-left: 6px; font-size: 0.7rem; }
+.tabbar button { position: relative; }
+.badge {
+  position: absolute; top: 4px; left: calc(50% + 8px); min-width: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--expense); color: #fff; font-size: 0.7rem; line-height: 18px; text-align: center;
+}
+
+/* 共有 */
+.sync-bar { display: block; width: 100%; border: 0; background: none; padding: 0 0 10px; text-align: right; color: var(--muted); font-size: 0.75rem; }
+.sync-bar.error { color: var(--expense); }
+.pair { margin-bottom: 16px; }
+.pair .button { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 10px; padding: 8px 14px; font-size: 0.875rem; text-decoration: none; }
+.tx-list .by { margin-right: 6px; padding: 1px 6px; border-radius: 6px; background: var(--track); font-size: 0.7rem; }
+.dup-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; font-size: 0.875rem; }

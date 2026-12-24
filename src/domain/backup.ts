@@ -1,9 +1,9 @@
 import { isIsoDate } from './date'
 import { isValidAmount } from './money'
-import type { Category, RecurringRule, Transaction } from './types'
+import type { Category, InboxItem, MerchantRule, RecurringRule, Transaction } from './types'
 
 export const BACKUP_FORMAT = 'kakeibo-backup'
-export const BACKUP_VERSION = 1
+export const BACKUP_VERSION = 2
 
 export interface Backup {
   format: typeof BACKUP_FORMAT
@@ -12,10 +12,13 @@ export interface Backup {
   transactions: Transaction[]
   categories: Category[]
   recurringRules: RecurringRule[]
+  /** version 2 で追加。version 1 のファイルでは空になる */
+  inboxItems: InboxItem[]
+  merchantRules: MerchantRule[]
 }
 
 export const buildBackup = (
-  data: Pick<Backup, 'transactions' | 'categories' | 'recurringRules'>,
+  data: Omit<Backup, 'format' | 'version' | 'exportedAt'>,
   now: number,
 ): Backup => ({ format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: now, ...data })
 
@@ -36,7 +39,9 @@ export const isTransaction = (v: unknown): v is Transaction =>
   isStr(v.memo) &&
   isNum(v.createdAt) &&
   isNum(v.updatedAt) &&
-  isDeleted(v.deletedAt)
+  isDeleted(v.deletedAt) &&
+  (v.unconfirmed === undefined || typeof v.unconfirmed === 'boolean') &&
+  (v.createdBy === undefined || isStr(v.createdBy))
 
 export const isCategory = (v: unknown): v is Category =>
   isObj(v) &&
@@ -60,6 +65,34 @@ export const isRecurringRule = (v: unknown): v is RecurringRule =>
   (v.lastGenerated === null || (isStr(v.lastGenerated) && /^\d{4}-\d{2}$/.test(v.lastGenerated))) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
+
+const SOURCES: readonly unknown[] = ['paypay-notice', 'smbc-vpass-notice', 'smbc-bank-notice']
+const STATUSES: readonly unknown[] = ['pending', 'accepted', 'ignored', 'merged']
+const isNullableStr = (v: unknown) => v === null || isStr(v)
+
+export const isInboxItem = (v: unknown): v is InboxItem =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  SOURCES.includes(v.source) &&
+  isStr(v.sourceKey) &&
+  isIsoDate(v.date) &&
+  (v.amount === null || isValidAmount(v.amount)) &&
+  isType(v.type) &&
+  isStr(v.merchant) &&
+  isStr(v.suggestedCategoryId) &&
+  STATUSES.includes(v.status) &&
+  isNullableStr(v.mergedInto) &&
+  isNullableStr(v.transactionId) &&
+  isNullableStr(v.groupId) &&
+  isStr(v.rawText) &&
+  isNum(v.updatedAt)
+
+export const isMerchantRule = (v: unknown): v is MerchantRule =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isStr(v.merchantKey) && v.merchantKey.length > 0 &&
+  isStr(v.categoryId) &&
+  isNum(v.updatedAt)
 
 export interface ParseResult {
   backup: Backup
@@ -93,24 +126,27 @@ export const parseBackup = (json: string): ParseResult => {
       transactions: pick(raw.transactions, isTransaction),
       categories: pick(raw.categories, isCategory),
       recurringRules: pick(raw.recurringRules, isRecurringRule),
+      inboxItems: pick(raw.inboxItems, isInboxItem),
+      merchantRules: pick(raw.merchantRules, isMerchantRule),
     },
     rejected,
   }
 }
 
-/** ID 単位の last-write-wins。updatedAt が同値なら既存を残す */
+/** ID 単位のマージ。既定は last-write-wins で、updatedAt が同値なら既存を残す */
 export const mergeById = <T extends { id: string; updatedAt: number }>(
   current: readonly T[],
   incoming: readonly T[],
+  merge: (cur: T, inc: T) => T = (cur, inc) => (inc.updatedAt > cur.updatedAt ? inc : cur),
 ): { merged: T[]; changed: T[] } => {
   const map = new Map(current.map((r) => [r.id, r]))
   const changed: T[] = []
   for (const r of incoming) {
     const cur = map.get(r.id)
-    if (!cur || r.updatedAt > cur.updatedAt) {
-      map.set(r.id, r)
-      changed.push(r)
-    }
+    const next = cur ? merge(cur, r) : r
+    if (next === cur) continue
+    map.set(r.id, next)
+    changed.push(next)
   }
   return { merged: [...map.values()], changed }
 }

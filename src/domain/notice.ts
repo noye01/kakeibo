@@ -1,0 +1,97 @@
+import { toIsoDate } from './date'
+import { isValidAmount } from './money'
+import type { InboxSource, IsoDate } from './types'
+
+/** Android 側が保存した通知の原文 */
+export interface RawNotice {
+  /** ネイティブ側の行 ID。処理済みの通知に使う */
+  id: string
+  packageName: string
+  title: string
+  text: string
+  /** 通知の時刻 (epoch ms) */
+  postedAt: number
+}
+
+export interface ParsedNotice {
+  source: InboxSource
+  sourceKey: string
+  date: IsoDate
+  /** 読み取れなかった場合は null (確認待ちにする) */
+  amount: number | null
+  merchant: string
+  rawText: string
+}
+
+const SOURCE_BY_PACKAGE: Record<string, InboxSource> = {
+  'jp.ne.paypay.android.app': 'paypay-notice',
+  'com.smbc_card.vpass': 'smbc-vpass-notice',
+  'jp.co.smbc.direct': 'smbc-bank-notice',
+}
+
+/** 支払いが成立していない、または支出ではない通知 */
+const NOT_SPENDING =
+  /できません|できなかった|できず|失敗|承認され(?:ず|ません)|キャンセル|取り?消|返金|返品|チャージ|送金|送りました|受け取|入金|出金|引き落とし|請求金?額|お支払い金額(?:の|が)?確定/
+/** 広告・案内 */
+const PROMOTION = /キャンペーン|クーポン|抽選|当たる|当選|最大|プレゼント|還元|限定|おトク|お得/
+/** 支払いが成立したことを示す文言 */
+const PAYMENT = /取引が完了|(?:お?支払い?|決済)(?:が|を)?(?:完了|しました)|ご利用(?:が|の?お知らせ|日時?|先|金額)|利用(?:取引|日時?|先|金額)|買物/
+
+const LABEL_END = '[^\\S\\n]*[::][^\\S\\n]*'
+const AMOUNT_LABEL = new RegExp(`(?:ご?利用金額|お?支払い?金額|決済金額|金額)${LABEL_END}[¥¥]?\\s*([\\d,]+)\\s*円?`)
+const MERCHANT_LABEL = new RegExp(`(?:ご?利用先(?:店名)?|ご?利用店(?:舗)?名?|店舗名|加盟店名?|お?支払い?先)${LABEL_END}(.+)`)
+const TRANSACTION_NO = new RegExp(`(?:取引|決済)番号${LABEL_END}([0-9A-Za-z-]+)`)
+const DATE_LABEL = new RegExp(`ご?利用日時?${LABEL_END}(\\d{4})[/年.-](\\d{1,2})[/月.-](\\d{1,2})`)
+/** 「○○で1,234円」「○○に1,234円」のように、店名と金額が文中に続く形 */
+const INLINE = /(?:^|[\n。、])\s*([^\n。、]{1,40}?)\s*(?:で|に|にて)\s*[¥¥]?([\d,]+)\s*円/
+
+const toAmount = (s: string | undefined): number | null => {
+  if (!s) return null
+  const n = Number(s.replaceAll(',', ''))
+  return isValidAmount(n) ? n : null
+}
+
+/** 本文中の金額が 1 種類だけのときに限り採用する */
+const soleAmount = (text: string): number | null => {
+  const found = new Set([...text.matchAll(/[¥¥]\s*([\d,]+)|([\d,]+)\s*円/g)].map((m) => toAmount(m[1] ?? m[2])))
+  found.delete(null)
+  return found.size === 1 ? [...found][0]! : null
+}
+
+const parseDate = (text: string, postedAt: number): IsoDate => {
+  const m = DATE_LABEL.exec(text)
+  const posted = toIsoDate(new Date(postedAt))
+  if (!m) return posted
+  const date = `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`
+  return Number.isNaN(Date.parse(date)) ? posted : date
+}
+
+/**
+ * 決済通知を解析する。支払いの通知でなければ null。
+ * 支払いらしいが金額を特定できないものは amount を null にして返し、呼び出し側で確認待ちにする。
+ */
+export const parseNotice = (n: RawNotice): ParsedNotice | null => {
+  const source = SOURCE_BY_PACKAGE[n.packageName]
+  if (!source) return null
+  const text = `${n.title}\n${n.text}`.normalize('NFKC').replace(/\r\n?/g, '\n')
+  // 店名に「チャージ」などが含まれても除外しないよう、判定の前に店名を除く
+  const label = MERCHANT_LABEL.exec(text)
+  const body = label ? text.replace(label[0], '') : text
+  if (NOT_SPENDING.test(body)) return null
+  if (!PAYMENT.test(body)) return null
+  const labelled = toAmount(AMOUNT_LABEL.exec(body)?.[1])
+  // 金額の項目がなく広告の文言があるときは、割引額などを支払額と取り違えないよう確認待ちにする
+  const ambiguous = labelled === null && PROMOTION.test(body)
+  const inline = labelled === null && !label ? INLINE.exec(n.text.normalize('NFKC')) : null
+  const amount = labelled ?? (ambiguous ? null : soleAmount(body))
+  const merchant = (label?.[1] ?? inline?.[1] ?? '').trim()
+  const no = TRANSACTION_NO.exec(text)?.[1]
+  return {
+    source,
+    sourceKey: no ?? `${n.postedAt}|${amount ?? ''}|${merchant}`,
+    date: parseDate(text, n.postedAt),
+    amount,
+    merchant,
+    rawText: `${n.title}\n${n.text}`.trim(),
+  }
+}
