@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { preview } from 'vite'
 
 test('支出を登録し、履歴とレポートに反映される', async ({ page }) => {
   await page.goto('./')
@@ -37,16 +38,25 @@ test('取引の編集と削除', async ({ page }) => {
   await expect(page.getByText('取引はありません')).toBeVisible()
 })
 
-test('Service Worker 登録後はオフラインでも起動・記録できる', async ({ page, context }) => {
-  await page.goto('./')
-  await page.evaluate(async () => { await navigator.serviceWorker.ready })
-  await page.reload()
-  await context.setOffline(true)
+// Playwright の WebKit は setOffline 中の再読み込みで内部エラーになるため、配信サーバーを実際に止めて検証する
+test('Service Worker 登録後はサーバーに接続できなくても起動・記録できる', async ({ page }, testInfo) => {
+  const port = 4200 + testInfo.workerIndex
+  const server = await preview({ preview: { port, strictPort: true }, logLevel: 'silent' })
+  const url = `http://localhost:${port}${process.env.BASE_PATH ?? '/'}`
+  try {
+    await page.goto(url)
+    await page.evaluate(async () => { await navigator.serviceWorker.ready })
+    await page.reload()
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true)
+  } finally {
+    await server.close()
+  }
+  await expect(fetch(url)).rejects.toThrow()
+
   await page.reload()
   await page.getByRole('textbox', { name: '金額' }).fill('100')
   await page.getByRole('button', { name: '登録' }).click()
   await expect(page.getByRole('status')).toHaveText('支出 ¥100 を登録しました')
-  await context.setOffline(false)
 })
 
 test('JSON 書き出し → 取り込みで重複しない', async ({ page }) => {
