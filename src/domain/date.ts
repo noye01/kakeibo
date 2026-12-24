@@ -7,6 +7,11 @@ export const toIsoDate = (d: Date): IsoDate =>
 
 export const today = (): IsoDate => toIsoDate(new Date())
 
+export const addDays = (date: IsoDate, delta: number): IsoDate => {
+  const [y, m, d] = date.split('-').map(Number)
+  return toIsoDate(new Date(y, m - 1, d + delta))
+}
+
 export const yearMonthOf = (date: IsoDate): YearMonth => date.slice(0, 7)
 
 export const currentYearMonth = (): YearMonth => yearMonthOf(today())

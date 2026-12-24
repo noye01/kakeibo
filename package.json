@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:home": "tsc -b && vite build --mode home",
     "build:server": "vite build -c vite.server.config.ts",
     "build:sea": "node scripts/build-sea.mjs",
     "server": "node dist-server/server.mjs",
@@ -37,6 +38,9 @@
     "typescript": "~7.0.2",
     "vite": "^8.4.3",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "workbox-core": "^7.4.1",
+    "workbox-precaching": "^7.4.1",
+    "workbox-routing": "^7.4.1"
   }
 }

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
-import { today } from './domain/date'
 import { startNoticeIngestion } from './native'
+import { sharing, startSync } from './sync/client'
 import { HistoryScreen } from './ui/HistoryScreen'
 import { useInbox } from './ui/hooks'
 import { InboxPanel } from './ui/InboxPanel'
+import { PairCard } from './ui/PairCard'
+import { PushPrompt } from './ui/PushRow'
 import { ReportScreen } from './ui/ReportScreen'
 import { repo } from './ui/repo'
 import { SettingsScreen } from './ui/SettingsScreen'
+import { SyncBar } from './ui/SyncBar'
 import { TxForm } from './ui/TxForm'
 
 const icon = (d: string) => (
@@ -27,8 +30,8 @@ export default function App() {
   const [tab, setTab] = useState<TabId>('input')
 
   useEffect(() => {
-    repo.applyRecurring(today()).catch(console.error)
-    return startNoticeIngestion(repo)
+    const stops = [startSync(), startNoticeIngestion(repo)]
+    return () => stops.forEach((stop) => stop())
   }, [])
 
   const inbox = useInbox()
@@ -37,6 +40,9 @@ export default function App() {
   return (
     <div className="app">
       <main>
+        {sharing && <SyncBar />}
+        {sharing && <PairCard />}
+        {sharing && <PushPrompt />}
         {tab === 'input' && (
           <section>
             <InboxPanel {...inbox} />

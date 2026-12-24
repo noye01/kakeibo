@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
-import { requestPersistentStorage } from '../db/db'
 import { parseBackup } from '../domain/backup'
 import { transactionsToCsv } from '../domain/csv'
 import { currentYearMonth, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
 import type { Category, TxType } from '../domain/types'
 import { native } from '../native'
+import { sharing } from '../sync/client'
 import { useCategories, useRecurringRules } from './hooks'
 import { repo } from './repo'
+import { SharingSection } from './SharingSection'
+import { requestPersistentStorage } from './storage'
 
 const LAST_BACKUP_KEY = 'kakeibo.lastBackupAt'
 
@@ -25,6 +27,7 @@ const download = (filename: string, content: string, type: string) => {
 export function SettingsScreen() {
   return (
     <section>
+      {sharing && <SharingSection />}
       {native && <AutoRecordSection />}
       <BackupSection />
       <CategorySection type="expense" />
@@ -51,7 +54,7 @@ function AutoRecordSection() {
     <div className="card">
       <h3>支払いの自動記録</h3>
       <p className="note">
-        PayPay、Vpass、三井住友銀行のアプリの決済通知だけを読み取ります。ほかの通知は保存しません。このアプリはインターネットに接続しません。
+        PayPay、Vpass、三井住友銀行のアプリの決済通知だけを読み取ります。ほかの通知は保存しません。通信する相手は、共有を設定した場合の自宅の PC だけです。
       </p>
       <p>{granted ? '通知へのアクセス: 許可済み' : '通知へのアクセスが許可されていないため、自動記録は停止しています。'}</p>
       <div className="row-actions">
@@ -107,7 +110,9 @@ function BackupSection() {
     <div className="card">
       <h3>バックアップ・端末間の移行</h3>
       <p className="note">
-        データはこの端末のブラウザ内にのみ保存されます。別端末へは JSON を書き出し、移行先で取り込んでください (更新日時が新しい方を採用してマージ)。
+        {sharing
+          ? 'データはこの端末と、共有を設定した自宅の PC にだけ保存されます。別の版の家計簿に入力した内容は、そちらで JSON を書き出し、ここで取り込むと移せます。'
+          : 'データはこの端末のブラウザ内にのみ保存されます。別端末へは JSON を書き出し、移行先で取り込んでください (更新日時が新しい方を採用してマージ)。'}
       </p>
       <p className="note">最終バックアップ: {lastBackup ?? 'なし'} / ストレージ永続化: {persisted === null ? '確認中' : persisted ? '有効' : '未許可'}</p>
       <div className="row-actions">

@@ -4,7 +4,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,14 +53,6 @@ class AutoRecordTest {
             PaymentNoticeService.onStored!!.invoke()
             waitUntil("画面に反映されない") { pageText(scenario).contains("即時ストア") }
         }
-    }
-
-    @Test
-    fun インターネット権限を持たない() {
-        val info = context.packageManager.getPackageInfo(
-            context.packageName, android.content.pm.PackageManager.GET_PERMISSIONS
-        )
-        assertEquals(false, info.requestedPermissions.orEmpty().contains("android.permission.INTERNET"))
     }
 
     private fun now() = System.currentTimeMillis()

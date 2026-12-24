@@ -17,8 +17,6 @@ export interface AppOptions {
   vapidPublicKey: string
   /** 例: https://name.duckdns.org:8443 */
   origin: string
-  /** 自オリジン以外で API の利用を許すオリジン (Android アプリ)。Cookie は受け付けず Bearer トークンだけを使う */
-  appOrigins?: string[]
 }
 
 class HttpError extends Error {
@@ -69,7 +67,6 @@ const parseSync = (b: Record<string, unknown>): SyncRequest => {
 
 export const createApp = (o: AppOptions) => {
   const host = new URL(o.origin).host
-  const appOrigins = new Set(o.appOrigins)
 
   const json = (res: ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
@@ -87,20 +84,8 @@ export const createApp = (o: AppOptions) => {
 
   const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const origin = req.headers.origin
-    if (origin !== undefined && origin !== o.origin) {
-      if (!appOrigins.has(origin)) throw new HttpError(403, '許可されていないオリジンです')
-      res.setHeader('Access-Control-Allow-Origin', origin)
-      res.setHeader('Vary', 'Origin')
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-          'Access-Control-Allow-Methods': 'GET, POST',
-          'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-          'Access-Control-Max-Age': '600',
-        })
-        res.end()
-        return
-      }
-    }
+    // Android アプリはブラウザを介さずに通信するため、Origin を送らない
+    if (origin !== undefined && origin !== o.origin) throw new HttpError(403, '許可されていないオリジンです')
     switch (`${req.method} ${path}`) {
       case 'GET /api/health':
         return json(res, 200, { ok: true })

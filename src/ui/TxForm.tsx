@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import { isIsoDate, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
+import { frequentInputs, type FrequentInput } from '../domain/suggest'
 import type { Transaction, TxType } from '../domain/types'
-import { useVisibleCategories } from './hooks'
+import { useCategories, useRecentTransactions, useVisibleCategories } from './hooks'
 import { repo } from './repo'
 
 interface Props {
@@ -30,6 +31,14 @@ export function TxForm({ editing, onDone }: Props) {
   const amount = parseAmount(amountText)
   const valid = amount !== null && isIsoDate(date) && effectiveCat !== ''
 
+  const fill = (f: FrequentInput) => {
+    setType(f.type)
+    setCategoryId(f.categoryId)
+    setMemo(f.memo)
+    setAmountText(String(f.amount))
+    setFlash('')
+  }
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!valid) return
@@ -55,6 +64,7 @@ export function TxForm({ editing, onDone }: Props) {
 
   return (
     <form className="tx-form" onSubmit={submit}>
+      {!editing && <FrequentInputs onPick={fill} />}
       <div className="segmented" role="radiogroup" aria-label="区分">
         {(['expense', 'income'] as const).map((t) => (
           <button
@@ -121,5 +131,25 @@ export function TxForm({ editing, onDone }: Props) {
       )}
       <p className="flash" role="status">{flash}</p>
     </form>
+  )
+}
+
+const MAX_FREQUENT = 4
+
+/** よく使う入力。選んで「登録」を押すだけで済むようにする */
+function FrequentInputs({ onPick }: { onPick: (f: FrequentInput) => void }) {
+  const names = new Map(useCategories().filter((c) => !c.hidden).map((c) => [c.id, c.name]))
+  const usable = useRecentTransactions().filter((t) => names.has(t.categoryId))
+  const list = frequentInputs(usable, MAX_FREQUENT)
+  if (list.length === 0) return null
+  return (
+    <fieldset className="chips">
+      <legend>よく使う入力</legend>
+      {list.map((f) => (
+        <button key={JSON.stringify(f)} type="button" className="chip" onClick={() => onPick(f)}>
+          {f.memo || names.get(f.categoryId)} {formatYen(f.amount)}
+        </button>
+      ))}
+    </fieldset>
   )
 }

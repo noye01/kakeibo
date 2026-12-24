@@ -1,6 +1,5 @@
 package io.github.noye01.kakeibo
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -9,42 +8,21 @@ import android.os.Bundle
 import android.view.WindowInsets
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
-import androidx.webkit.WebViewAssetLoader
 
-/** 同梱した画面を表示する。データは WebView の IndexedDB にあるため、読み込み元のオリジンは変えないこと */
-class MainActivity : Activity() {
-    lateinit var webView: WebView
+/** 同梱した画面を表示する */
+class MainActivity : Activity(), NativeBridge.Host {
+    lateinit var webView: AppWebView
         private set
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingSave: String? = null
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val assets = WebViewAssetLoader.Builder()
-            .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
-            .build()
-        webView = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            addJavascriptInterface(NativeBridge(this@MainActivity), "KakeiboNative")
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    assets.shouldInterceptRequest(request.url)
-
-                // 同梱した画面以外には移動させない (NativeBridge を外部のページに渡さないため)
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
-            }
+        webView = AppWebView(this, this).apply {
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
                     view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
@@ -71,7 +49,18 @@ class MainActivity : Activity() {
             }
         }
         setContentView(root)
-        webView.loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/index.html")
+        receivePairingLink(intent)
+        webView.open()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receivePairingLink(intent)
+        webView.dispatch("kakeibo:pair")
+    }
+
+    private fun receivePairingLink(intent: Intent) {
+        HomeServer.pairingLink(intent.data)?.let(NativeBridge::offerPairingLink)
     }
 
     override fun onStart() {
@@ -90,9 +79,11 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun notifyPage() = webView.evaluateJavascript("window.dispatchEvent(new Event('kakeibo:notice'))", null)
+    private fun notifyPage() = webView.dispatch("kakeibo:notice")
 
-    fun saveFile(name: String, mimeType: String, content: String) {
+    override fun openSettings(intent: Intent) = startActivity(intent)
+
+    override fun saveFile(name: String, mimeType: String, content: String) {
         pendingSave = content
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)

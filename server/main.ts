@@ -18,7 +18,7 @@ const run = async () => {
   if (windowsPackage) logToFile(dataDir)
   const runtime = new Runtime({
     dataDir,
-    assets: packaged ? loadEmbeddedAssets(sea) : loadAssets(resolve(env.KAKEIBO_ASSETS_DIR ?? 'dist')),
+    assets: packaged ? loadEmbeddedAssets(sea) : loadAssets(resolve(env.KAKEIBO_ASSETS_DIR ?? 'dist-home')),
     port,
     adminPort,
     acmeDirectoryUrl: env.KAKEIBO_ACME_URL ?? acme.directory.letsencrypt.production,

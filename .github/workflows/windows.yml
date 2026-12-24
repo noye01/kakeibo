@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - run: npm run build:home
       - run: npm run build:server
       - run: npm run build:sea
       - name: インストール、動作、削除を確認

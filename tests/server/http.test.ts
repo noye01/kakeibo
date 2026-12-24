@@ -7,7 +7,6 @@ import { Pairing } from '../../server/pairing'
 import { Store } from '../../server/store'
 
 const ORIGIN = 'https://home.duckdns.org:8443'
-const APP = 'https://app.example'
 const HTML = '<link rel="manifest" href="/manifest.webmanifest">'
 
 let store: Store
@@ -52,7 +51,7 @@ describe('公開側', () => {
     const asset = (body: string, type: string) => ({ body: Buffer.from(body), type, immutable: false })
     port = await listen(
       createApp({
-        store, pairing, origin: ORIGIN, appOrigins: [APP], vapidPublicKey: 'k',
+        store, pairing, origin: ORIGIN, vapidPublicKey: 'k',
         assets: new Map([
           ['/index.html', asset(HTML, 'text/html')],
           ['/manifest.webmanifest', asset('{"start_url":"/"}', 'application/manifest+json')],
@@ -84,10 +83,12 @@ describe('公開側', () => {
   })
 
   it('Android アプリは Bearer トークンで使える', async () => {
-    const pre = await call(port, 'OPTIONS', '/api/sync', { ...base, Origin: APP })
-    expect([pre.status, pre.headers['access-control-allow-origin']]).toEqual([204, APP])
-    const { token } = JSON.parse((await post('/api/pair', { code: pairing.issue('A'), native: true }, { Origin: APP })).text)
-    expect((await post('/api/sync', sync, { Origin: APP, Authorization: `Bearer ${token}` })).status).toBe(200)
+    const native = (path: string, body: unknown, headers = {}) =>
+      call(port, 'POST', path, { ...base, 'Content-Type': 'application/json', ...headers }, JSON.stringify(body))
+    const paired = await native('/api/pair', { code: pairing.issue('A'), native: true })
+    expect(paired.headers['set-cookie']).toBeUndefined()
+    const { token } = JSON.parse(paired.text)
+    expect((await native('/api/sync', sync, { Authorization: `Bearer ${token}` })).status).toBe(200)
   })
 
   it('登録の失敗が続いたら、正しいコードも一時的に拒否する', async () => {

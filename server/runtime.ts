@@ -26,7 +26,6 @@ export interface RuntimeOptions {
   port: number
   adminPort: number
   acmeDirectoryUrl: string
-  appOrigins?: string[]
 }
 
 const localDate = (t: number) => {
@@ -171,7 +170,6 @@ export class Runtime {
         assets: this.o.assets,
         vapidPublicKey: vapid.publicKey,
         origin: this.origin!,
-        appOrigins: this.o.appOrigins,
       }),
     )
     await new Promise<void>((resolve, reject) => {

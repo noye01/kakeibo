@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- INTERNET 権限は宣言しない。家計データと通知を外部へ送信できないことを OS に保証させる -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 登録した家計簿サーバー (自宅の PC) との同期だけに使う (HomeServer.kt) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 端末を再起動しても、定期的な同期を続ける -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -19,7 +24,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- QR を読み取ったブラウザから、登録用の URL を受け取る -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="kakeibo" android:host="pair" />
+            </intent-filter>
         </activity>
+
+        <service
+            android:name=".SyncJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <service
             android:name=".PaymentNoticeService"
