@@ -51,7 +51,7 @@ export function HistoryScreen() {
             {list.map((t) => (
               <li key={t.id}>
                 <button type="button" onClick={() => setEditing(t)}>
-                  <span className="cat">{names.get(t.categoryId) ?? '(未分類)'}</span>
+                  <span className="cat">{names.get(t.categoryId) ?? '(未分類)'}{t.unconfirmed && <small className="unconfirmed">未確認</small>}</span>
                   <span className="memo">{t.memo}</span>
                   <span className={`amt ${t.type}`}>
                     {t.type === 'income' ? '+' : '-'}{formatYen(t.amount)}

@@ -17,6 +17,8 @@ export interface Transaction {
   updatedAt: number
   /** 論理削除時刻。未削除は null */
   deletedAt: number | null
+  /** カテゴリが推定のままで、ユーザーがまだ確認していない */
+  unconfirmed?: boolean
 }
 
 export interface Category {
@@ -42,4 +44,44 @@ export interface RecurringRule {
   lastGenerated: YearMonth | null
   updatedAt: number
   deletedAt: number | null
+}
+
+/** 取り込み元。通知はアプリごとに分ける (同じ支払いが複数の経路で届くため) */
+export type InboxSource = 'paypay-notice' | 'smbc-vpass-notice' | 'smbc-bank-notice'
+
+/** pending: 確認待ち / accepted: 取引として登録済み / ignored: 登録しない / merged: 別の経路の記録に統合 */
+export type InboxStatus = 'pending' | 'accepted' | 'ignored' | 'merged'
+
+/** 自動で取り込んだ支払いの記録。再取り込みで復活しないよう、処理後も削除しない */
+export interface InboxItem {
+  /** source と sourceKey から決定的に作る */
+  id: string
+  source: InboxSource
+  sourceKey: string
+  date: IsoDate
+  /** 読み取れなかった場合は null */
+  amount: number | null
+  type: TxType
+  /** 店名。通知に無ければ空文字 */
+  merchant: string
+  suggestedCategoryId: string
+  status: InboxStatus
+  /** merged のとき、統合先の InboxItem */
+  mergedInto: string | null
+  /** accepted のとき、登録した取引 */
+  transactionId: string | null
+  /** レシート 1 枚を複数カテゴリに分ける場合の束 */
+  groupId: string | null
+  /** 確認待ちの間だけ保持する通知の原文 */
+  rawText: string
+  updatedAt: number
+}
+
+/** 店名からカテゴリへの対応。ユーザーがカテゴリを直したときに学習する */
+export interface MerchantRule {
+  /** 正規化した店名から決定的に作る */
+  id: string
+  merchantKey: string
+  categoryId: string
+  updatedAt: number
 }

@@ -8,6 +8,7 @@
 - レポート: 月の収入・支出・収支、前月比、カテゴリ別支出 (金額・構成比)、直近 12 か月推移
 - 定期取引: 毎月指定日に自動登録 (起動時に未生成分を作成)
 - JSON バックアップ書き出し / 取り込み (ID 単位 last-write-wins マージ)、CSV 書き出し (UTF-8 BOM)
+- 支払いの自動記録 (Android アプリ版): PayPay・三井住友カードの決済通知を読み取り、店名からカテゴリを推定して登録。直したカテゴリは店ごとに記憶
 - オフライン動作 (Service Worker)、ホーム画面への追加
 
 ## 技術スタック
@@ -15,9 +16,11 @@ TypeScript (strict) / React / Vite / Dexie.js (IndexedDB) / vite-plugin-pwa (Wor
 
 ## 構成
 ```
-src/domain/   純粋関数 (集計・日付・金額・バックアップ検証・CSV・定期取引)
+src/domain/   純粋関数 (集計・日付・金額・バックアップ検証・CSV・定期取引・決済通知の解析・店名の照合)
 src/db/       Dexie スキーマとリポジトリ
 src/ui/       画面コンポーネント
+src/native.ts Android アプリ版との接続
+android/      Android アプリ版 (Kotlin)。通知の読み取りと、同梱した画面の表示
 tests/        Vitest (ドメイン・リポジトリ)
 e2e/          Playwright (登録〜レポート、編集削除、オフライン、バックアップ、外部通信なし)
 ```
@@ -30,6 +33,26 @@ npm test             # 単体テスト
 npm run test:e2e     # E2E (初回は npx playwright install)
 npm run build        # dist/ に出力。サブパス配信時は BASE_PATH=/kakeibo/ npm run build
 ```
+
+## Android アプリ版
+Web 版の画面を APK に同梱し、決済アプリの通知を読み取る機能を加えたもの。Web 版とはデータの保存場所が異なるため、移行には JSON の書き出しと取り込みを使う。
+
+- **読み取る通知**: PayPay (`jp.ne.paypay.android.app`)、Vpass (`com.smbc_card.vpass`)、三井住友銀行 (`jp.co.smbc.direct`) だけ。ほかの通知は内容を読まずに捨てる
+- **外部送信**: `INTERNET` 権限を宣言していないため、アプリは通信できない。Google ドライブへの自動バックアップも無効
+- **登録の流れ**: 通知は端末内の SQLite に保存し、アプリを開いたときに取引として登録する。金額を特定できない通知は「確認待ち」に入る
+- **重複**: 別の経路で届いた支払いは、金額が同じ、日付の差が 3 日以内、店名が矛盾しない相手が 1 件だけのときにまとめる。画面から元に戻せる
+
+```sh
+npm run build:android                          # 画面を dist-android/ に出力
+cd android && ./gradlew assembleRelease        # 未署名の APK。JDK 21 と Android SDK 36 が必要
+```
+
+CI は未署名の APK を成果物として保存し、エミュレーターで通知の読み取りから登録までを確認する。署名鍵はリポジトリにも CI にも置かない。上書き更新には毎回同じ鍵が必要。
+
+### インストール
+1. APK を端末で開き、提供元不明のアプリのインストールを許可する
+2. アプリの「設定 > 支払いの自動記録」から、通知へのアクセスを許可する。「制限付き設定」と表示された場合は、アプリ情報の右上のメニューから「制限付き設定を許可」を選ぶ
+3. PayPay と Vpass アプリで、利用通知をオンにする
 
 ## 配信
 `main` への push で GitHub Actions (`.github/workflows/ci.yml`) が lint・単体テスト・E2E (WebKit / Chromium) を実行し、成功時に GitHub Pages へ配信する。リポジトリの Settings > Pages で Source を「GitHub Actions」にしておくこと。
