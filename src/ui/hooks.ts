@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useMemo, useSyncExternalStore } from 'react'
 import { db, type SyncState } from '../db/db'
 import { addDays, today } from '../domain/date'
-import type { Category, InboxItem, Transaction, TxType } from '../domain/types'
+import { accountBalance, type AccountBalance } from '../domain/accounts'
+import type { Account, Category, InboxItem, Transaction, Transfer, TxType } from '../domain/types'
 import { syncStatus, type SyncStatus } from '../sync/client'
 
 const EMPTY: never[] = []
@@ -61,3 +62,25 @@ export const useInbox = (): { unconfirmed: Transaction[]; pending: InboxItem[]; 
         .sort(byDateDesc),
     }
   }) ?? { unconfirmed: EMPTY, pending: EMPTY, merged: EMPTY }
+
+export const useAccounts = (): Account[] =>
+  useLiveQuery(async () => (await db.accounts.toArray()).filter((a) => a.deletedAt === null)) ?? EMPTY
+
+/** 口座 ID → 残高。残高の記録がない口座は含まない */
+export const useBalances = (): Map<string, AccountBalance> =>
+  useLiveQuery(async () => {
+    const snapshots = await db.balanceSnapshots.toArray()
+    const since = snapshots.map((s) => s.date).sort()[0]
+    if (!since) return new Map<string, AccountBalance>()
+    const txs = await db.transactions.where('date').above(since).toArray()
+    const transfers = await db.transfers.where('date').above(since).toArray()
+    return new Map(
+      [...new Set(snapshots.map((s) => s.accountId))].map((id) => [id, accountBalance(id, snapshots, txs, transfers)!]),
+    )
+  }) ?? NO_BALANCES
+const NO_BALANCES = new Map<string, AccountBalance>()
+
+export const useRecentTransfers = (): Transfer[] =>
+  useLiveQuery(async () =>
+    (await db.transfers.where('date').aboveOrEqual(addDays(today(), -RECENT_DAYS)).reverse().sortBy('date')).filter((t) => t.deletedAt === null),
+  ) ?? EMPTY

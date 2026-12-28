@@ -1,9 +1,9 @@
 import { isIsoDate } from './date'
 import { isValidAmount } from './money'
-import type { Category, InboxItem, MerchantRule, RecurringRule, Transaction } from './types'
+import type { Account, BalanceSnapshot, Category, InboxItem, MerchantRule, RecurringRule, Transaction, Transfer } from './types'
 
 export const BACKUP_FORMAT = 'kakeibo-backup'
-export const BACKUP_VERSION = 2
+export const BACKUP_VERSION = 3
 
 export interface Backup {
   format: typeof BACKUP_FORMAT
@@ -15,6 +15,10 @@ export interface Backup {
   /** version 2 で追加。version 1 のファイルでは空になる */
   inboxItems: InboxItem[]
   merchantRules: MerchantRule[]
+  /** version 3 で追加 */
+  accounts: Account[]
+  balanceSnapshots: BalanceSnapshot[]
+  transfers: Transfer[]
 }
 
 export const buildBackup = (
@@ -27,6 +31,7 @@ const isObj = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 const isStr = (v: unknown): v is string => typeof v === 'string'
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isType = (v: unknown) => v === 'income' || v === 'expense'
+const isOptStr = (v: unknown) => v === undefined || isStr(v)
 const isDeleted = (v: unknown) => v === null || isNum(v)
 
 export const isTransaction = (v: unknown): v is Transaction =>
@@ -41,7 +46,8 @@ export const isTransaction = (v: unknown): v is Transaction =>
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt) &&
   (v.unconfirmed === undefined || typeof v.unconfirmed === 'boolean') &&
-  (v.createdBy === undefined || isStr(v.createdBy))
+  isOptStr(v.accountId) &&
+  isOptStr(v.createdBy)
 
 export const isCategory = (v: unknown): v is Category =>
   isObj(v) &&
@@ -66,7 +72,7 @@ export const isRecurringRule = (v: unknown): v is RecurringRule =>
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
-const SOURCES: readonly unknown[] = ['paypay-notice', 'smbc-vpass-notice', 'smbc-bank-notice']
+const SOURCES: readonly unknown[] = ['paypay-notice', 'smbc-vpass-notice', 'smbc-bank-notice', 'csv']
 const STATUSES: readonly unknown[] = ['pending', 'accepted', 'ignored', 'merged']
 const isNullableStr = (v: unknown) => v === null || isStr(v)
 
@@ -84,6 +90,9 @@ export const isInboxItem = (v: unknown): v is InboxItem =>
   isNullableStr(v.mergedInto) &&
   isNullableStr(v.transactionId) &&
   isNullableStr(v.groupId) &&
+  isOptStr(v.accountId) &&
+  (v.reason === undefined || v.reason === 'transfer' || v.reason === 'duplicate') &&
+  isOptStr(v.transferId) &&
   isStr(v.rawText) &&
   isNum(v.updatedAt)
 
@@ -92,7 +101,48 @@ export const isMerchantRule = (v: unknown): v is MerchantRule =>
   isStr(v.id) && v.id.length > 0 &&
   isStr(v.merchantKey) && v.merchantKey.length > 0 &&
   isStr(v.categoryId) &&
+  (v.transfer === undefined || (isObj(v.transfer) && isNullableStr(v.transfer.accountId))) &&
   isNum(v.updatedAt)
+
+const isColumn = (v: unknown) => Number.isInteger(v) && (v as number) >= 0
+const isNullableColumn = (v: unknown) => v === null || isColumn(v)
+const isFormat = (v: unknown) =>
+  isObj(v) && isStr(v.headerKey) && isObj(v.columns) &&
+  isColumn(v.columns.date) && isColumn(v.columns.description) &&
+  [v.columns.out, v.columns.in, v.columns.signed, v.columns.balance].every(isNullableColumn)
+
+const KINDS: readonly unknown[] = ['bank', 'card', 'securities', 'emoney']
+
+export const isAccount = (v: unknown): v is Account =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  KINDS.includes(v.kind) &&
+  isStr(v.name) &&
+  (v.format === null || isFormat(v.format)) &&
+  (v.lastImportedOn === null || isIsoDate(v.lastImportedOn)) &&
+  isNum(v.updatedAt) &&
+  isDeleted(v.deletedAt)
+
+export const isBalanceSnapshot = (v: unknown): v is BalanceSnapshot =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isStr(v.accountId) &&
+  isIsoDate(v.date) &&
+  Number.isSafeInteger(v.amount) &&
+  (v.source === 'csv' || v.source === 'manual') &&
+  isNum(v.updatedAt)
+
+export const isTransfer = (v: unknown): v is Transfer =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isIsoDate(v.date) &&
+  isValidAmount(v.amount) &&
+  isNullableStr(v.fromAccountId) &&
+  isNullableStr(v.toAccountId) &&
+  isStr(v.sourceAccountId) &&
+  isStr(v.memo) &&
+  isNum(v.updatedAt) &&
+  isDeleted(v.deletedAt)
 
 export interface ParseResult {
   backup: Backup
@@ -128,6 +178,9 @@ export const parseBackup = (json: string): ParseResult => {
       recurringRules: pick(raw.recurringRules, isRecurringRule),
       inboxItems: pick(raw.inboxItems, isInboxItem),
       merchantRules: pick(raw.merchantRules, isMerchantRule),
+      accounts: pick(raw.accounts, isAccount),
+      balanceSnapshots: pick(raw.balanceSnapshots, isBalanceSnapshot),
+      transfers: pick(raw.transfers, isTransfer),
     },
     rejected,
   }

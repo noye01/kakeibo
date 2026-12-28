@@ -1,4 +1,4 @@
-import type { Category, InboxItem, MerchantRule, RecurringRule, Transaction } from './types'
+import type { Account, BalanceSnapshot, Category, InboxItem, MerchantRule, RecurringRule, Transaction, Transfer } from './types'
 
 /** 同期対象のレコード種別。Dexie のテーブル名と一致させる */
 export interface SyncRecords {
@@ -7,9 +7,15 @@ export interface SyncRecords {
   recurringRules: RecurringRule
   inboxItems: InboxItem
   merchantRules: MerchantRule
+  accounts: Account
+  balanceSnapshots: BalanceSnapshot
+  transfers: Transfer
 }
 export type SyncKind = keyof SyncRecords
-export const SYNC_KINDS: readonly SyncKind[] = ['transactions', 'categories', 'recurringRules', 'inboxItems', 'merchantRules']
+export const SYNC_KINDS: readonly SyncKind[] = [
+  'transactions', 'categories', 'recurringRules', 'inboxItems', 'merchantRules',
+  'accounts', 'balanceSnapshots', 'transfers',
+]
 export type SyncChange = { [K in SyncKind]: { kind: K; record: SyncRecords[K] } }[SyncKind]
 
 export interface SyncRequest {

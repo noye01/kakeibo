@@ -6,6 +6,8 @@ const NAMESPACE = '6f0c1c5e-6a0b-4d0e-9a53-3b7f5a1f2c84'
 
 export const inboxId = (source: InboxSource, sourceKey: string) => uuidv5(`inbox|${source}|${sourceKey}`, NAMESPACE)
 export const inboxTransactionId = (id: string) => uuidv5(`tx|${id}`, NAMESPACE)
+export const balanceId = (accountId: string, date: IsoDate) => uuidv5(`balance|${accountId}|${date}`, NAMESPACE)
+export const transferId = (itemId: string) => uuidv5(`transfer|${itemId}`, NAMESPACE)
 export const merchantRuleId = (merchantKey: string) => uuidv5(`merchant|${merchantKey}`, NAMESPACE)
 
 /** カード会社が店名の代わりに返す名称。別々の店が同じ名前になるため、学習にも推定にも使わない */
@@ -48,7 +50,7 @@ const payeeKey = (merchant: string) => {
 }
 
 const DAY = 86_400_000
-const daysBetween = (a: IsoDate, b: IsoDate) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY
+export const daysBetween = (a: IsoDate, b: IsoDate) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY
 
 export const MERGE_WINDOW_DAYS = 3
 
