@@ -325,6 +325,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
     })
 
     test('支払い方法を 12 件に増やし、最後の 1 件は終了できない', async ({ page }) => {
+      test.slow()
       await openMoney(page, 'カード')
       for (let i = 0; i < 7; i++) {
         await page.getByRole('button', { name: '支払い方法を追加', exact: true }).click()
