@@ -27,12 +27,15 @@ export class SyncError extends Error {
 const BATCH = 1000
 type AnyRecord = SyncRecords[SyncKind]
 
-const same = (a: AnyRecord | undefined, b: AnyRecord): boolean => {
-  if (!a) return false
-  const x = a as unknown as Record<string, unknown>
-  const y = b as unknown as Record<string, unknown>
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => x[k] === y[k])
+/** 入れ子の値 (口座の CSV 形式、カードの設定など) も内容で比べる。undefined の項目は、ないものとして扱う */
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  const x = a as Record<string, unknown>
+  const y = b as Record<string, unknown>
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => sameValue(x[k], y[k]))
 }
+const same = (a: AnyRecord | undefined, b: AnyRecord): boolean => sameValue(a, b)
 
 const tablesOf = (db: KakeiboDB) => [...SYNC_KINDS.map((k) => db.table(k)), db.outbox, db.meta]
 
@@ -46,18 +49,20 @@ const enqueueAll = async (db: KakeiboDB, member: string) => {
     await db.outbox.bulkPut((await db.table(kind).toCollection().primaryKeys()).map((id) => ({ kind, id: id as string })))
 }
 
-const readBatch = async (db: KakeiboDB): Promise<SyncChange[]> => {
-  const entries = await db.outbox.limit(BATCH).toArray()
+const keyOf = (kind: string, id: string) => `${kind}/${id}`
+
+const readBatch = async (db: KakeiboDB, rejected: ReadonlySet<string>): Promise<SyncChange[]> => {
+  const entries = await db.outbox.filter((e) => !rejected.has(keyOf(e.kind, e.id))).limit(BATCH).toArray()
   const records = await Promise.all(entries.map((e) => db.table<AnyRecord>(e.kind).get(e.id)))
   // 記録がない項目を残すと、送信がいつまでも終わらない
   await db.outbox.bulkDelete(entries.filter((_, i) => !records[i]).map((e) => [e.kind, e.id]))
   return entries.flatMap((e, i) => (records[i] ? [{ kind: e.kind, record: records[i] } as SyncChange] : []))
 }
 
-/** 送信後に編集されていないものだけを、送信済みにする */
-const markSent = async (db: KakeiboDB, sent: readonly SyncChange[]) => {
+/** 送信後に編集されていないものだけを、送信済みにする。サーバーが受け付けなかったものは未送信のまま残す */
+const markSent = async (db: KakeiboDB, sent: readonly SyncChange[], rejected: ReadonlySet<string>) => {
   for (const c of sent)
-    if (same(await db.table<AnyRecord>(c.kind).get(c.record.id), c.record)) await db.outbox.delete([c.kind, c.record.id])
+    if (!rejected.has(keyOf(c.kind, c.record.id)) && same(await db.table<AnyRecord>(c.kind).get(c.record.id), c.record)) await db.outbox.delete([c.kind, c.record.id])
 }
 
 const applyChanges = async (db: KakeiboDB, changes: readonly SyncChange[]) => {
@@ -83,12 +88,14 @@ export const registerMember = async (db: KakeiboDB, member: string): Promise<voi
 
 /** 未送信の変更をすべて送り、未受信の変更をすべて受け取る。端末が未登録なら何もしない */
 export const syncAll = async (db: KakeiboDB, send: Send, clock: () => number = Date.now): Promise<void> => {
+  /** 今回の同期でサーバーが受け付けなかったもの。同じ同期の中では送り直さない */
+  const rejected = new Set<string>()
   for (;;) {
     const state = await db.meta.get('sync')
     if (!state) return
     if (state.serverId === null) await db.transaction('rw', tablesOf(db), () => enqueueAll(db, state.member))
 
-    const changes = await db.transaction('rw', tablesOf(db), () => readBatch(db))
+    const changes = await db.transaction('rw', tablesOf(db), () => readBatch(db, rejected))
     const request: SyncRequest = { serverId: state.serverId, cursor: state.cursor, changes }
     let res: Awaited<ReturnType<Send>>
     try {
@@ -102,13 +109,17 @@ export const syncAll = async (db: KakeiboDB, send: Send, clock: () => number = D
     }
     if (res.status !== 200) throw new SyncError('failed')
     const r = res.body as SyncResponse
+    // サーバーが端末より古いと、新しい種別の記録を受け付けない。サーバーの更新後に送れるよう残しておく
+    for (const x of r.rejected) rejected.add(keyOf(x.kind, x.id))
     if (r.rejected.length > 0) console.error('サーバーが受け付けなかった記録:', r.rejected)
 
     const done = await db.transaction('rw', tablesOf(db), async () => {
-      await markSent(db, changes)
+      await markSent(db, changes, rejected)
       await applyChanges(db, r.changes)
       if (r.reset) await enqueueAll(db, r.member)
-      const finished = !r.more && (await db.outbox.count()) === 0
+      const unsent = await db.outbox.toArray()
+      // 受け付けられなかったものだけが残ったら、今回の同期は終える
+      const finished = !r.more && unsent.every((e) => rejected.has(keyOf(e.kind, e.id)))
       await db.meta.update('sync', {
         serverId: r.serverId,
         cursor: r.cursor,

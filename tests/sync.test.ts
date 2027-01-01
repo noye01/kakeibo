@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Store } from '../server/store'
 import { KakeiboDB } from '../src/db/db'
 import { createRepository, type Repository } from '../src/db/repository'
-import type { SyncRequest } from '../src/domain/sync'
+import { DEFAULT_CARD } from '../src/domain/cards'
+import { SYNC_KINDS, type SyncRequest } from '../src/domain/sync'
 import { registerMember, syncAll, SyncError, type Send } from '../src/sync/engine'
 
 let now = 1000
@@ -181,5 +182,61 @@ describe('同期', () => {
     await a.sync()
     await b.sync()
     expect(await b.db.transactions.count()).toBe(2500)
+  })
+})
+
+describe('口座・予算・カードの同期', () => {
+  const fill = async (a: Phone) => {
+    const bank = await a.repo.saveAccount({ kind: 'bank', name: 'テスト銀行' })
+    const columns = { date: 0, description: 1, out: 2, in: 3, signed: null, balance: 4 }
+    await a.db.accounts.update(bank, { format: { headerKey: 'k', columns }, updatedAt: clock() })
+    await a.repo.saveBalance(bank, '2027-01-01', 1000)
+    const card = await a.repo.saveAccount({ kind: 'card', name: 'テストカード' })
+    await a.repo.saveCard(card, { ...DEFAULT_CARD, closingDay: 15, target: { amount: 1000, from: '2027-01-01', to: '2027-12-31' } })
+    await a.repo.saveBudget('2027-01', 200_000)
+    await a.repo.addCardBenefit({ accountId: card, date: '2027-01-02', name: '優待', value: 500 })
+    await a.repo.saveGoal({ name: '旅行', targetAmount: 1000, currentAmount: 100 })
+    await a.repo.addTransaction({ ...input, accountId: card })
+  }
+  const all = async ({ db }: Phone) =>
+    Object.fromEntries(await Promise.all(SYNC_KINDS.map(async (k) => [k, await db.table(k).toArray()])))
+
+  it('すべての種別が 2 台で同じ内容になり、未送信が残らない', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await fill(a)
+    await a.sync()
+    await b.sync()
+    expect(await all(b)).toEqual(await all(a))
+    expect((await all(b)).budgets).toHaveLength(1)
+    expect(await a.db.outbox.count()).toBe(0)
+  })
+
+  it('古いサーバーが受け付けない種別は未送信のまま残し、サーバーの更新後に送る', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await fill(a)
+    const unknown: string[] = ['accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals']
+    let calls = 0
+    const old: Send = async (path, body) => {
+      if (++calls > 10) throw new Error('同期が終わらない')
+      const req = body as SyncRequest
+      const res = await a.send(path, { ...req, changes: req.changes.filter((c) => !unknown.includes(c.kind)) })
+      const rejected = req.changes.filter((c) => unknown.includes(c.kind)).map((c) => ({ kind: c.kind, id: c.record.id }))
+      return { ...res, body: { ...(res.body as object), rejected } }
+    }
+    await syncAll(a.db, old, clock)
+    expect(await a.db.outbox.count()).toBe(6)
+    // 受け付けられない記録が 1 回の送信件数を超えても、ほかの記録の送信を妨げない
+    await a.db.transfers.bulkAdd(Array.from({ length: 1001 }, (_, i) => ({
+      id: `t${i}`, date: '2027-01-01', amount: 1, fromAccountId: null, toAccountId: null, sourceAccountId: 'x', memo: '', updatedAt: 1, deletedAt: null,
+    })))
+    await a.repo.addTransaction({ ...input, amount: 900 })
+    await syncAll(a.db, old, clock)
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM records WHERE kind = 'transactions'").get()!.n).toBe(2)
+    await a.sync()
+    await b.sync()
+    expect(await a.db.outbox.count()).toBe(0)
+    expect(await all(b)).toEqual(await all(a))
   })
 })
