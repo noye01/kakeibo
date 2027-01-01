@@ -6,7 +6,8 @@ import { formatYen, parseAmount } from '../domain/money'
 import type { Category, TxType } from '../domain/types'
 import { native } from '../native'
 import { sharing } from '../sync/client'
-import { useCards, useCategories, useRecurringRules } from './hooks'
+import { useAccounts, useCategories, useRecurringRules } from './hooks'
+import { useMethods } from './method'
 import { repo } from './repo'
 import { ScreenHead } from './ScreenHead'
 import { SharingSection } from './SharingSection'
@@ -193,7 +194,9 @@ function CategorySection({ type }: { type: TxType }) {
 
 function RecurringSection() {
   const rules = useRecurringRules()
-  const cards = useCards()
+  const methods = useMethods()
+  const banks = useAccounts().filter((a) => a.kind === 'bank')
+  const cards = [...methods, ...banks]
   const [accountId, setAccountId] = useState('')
   const categories = useCategories()
   const names = new Map(categories.map((c) => [c.id, c.name]))
@@ -231,10 +234,10 @@ function RecurringSection() {
             <span className={`amt ${r.type}`}>{formatYen(r.amount)}</span>
             {cards.length > 0 && r.type === 'expense' && (
               <select
-                className="rule-card" aria-label={`${r.memo || names.get(r.categoryId) || ''}の支払いに使うカード`} value={cards.some((c) => c.id === r.accountId) ? r.accountId : ''}
+                className="rule-card" aria-label={`${r.memo || names.get(r.categoryId) || ''}の支払い方法`} value={cards.some((c) => c.id === r.accountId) ? r.accountId : ''}
                 onChange={(e) => { const { accountId: _, ...rest } = r; repo.saveRecurringRule({ ...rest, ...(e.target.value && { accountId: e.target.value }) }) }}
               >
-                <option value="">カードの指定なし</option>
+                <option value="">支払い方法の指定なし</option>
                 {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             )}
@@ -256,11 +259,11 @@ function RecurringSection() {
         <select value={effectiveCat} onChange={(e) => setCategoryId(e.target.value)} aria-label="カテゴリ">
           {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <input inputMode="numeric" placeholder="金額" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
-        <input placeholder="メモ (例: 家賃)" value={memo} onChange={(e) => setMemo(e.target.value)} />
+        <input inputMode="numeric" placeholder="金額" aria-label="金額" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+        <input placeholder="メモ (例: 家賃)" aria-label="メモ" value={memo} onChange={(e) => setMemo(e.target.value)} />
         {cards.length > 0 && type === 'expense' && (
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="支払いに使うカード">
-            <option value="">カードの指定なし</option>
+          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="支払い方法">
+            <option value="">支払い方法の指定なし</option>
             {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         )}

@@ -21,6 +21,8 @@ export interface Transaction {
   unconfirmed?: boolean
   /** 支払いに使った口座。明細 CSV、カードに対応付けた通知、または手入力で決まる */
   accountId?: string
+  /** 実際に使った支払い方法。デビットやタッチ決済のように、別の口座かカードの支払いになるときだけ付く */
+  viaAccountId?: string
   /** 入力した人。共有していない端末の記録と、定期取引には付かない */
   createdBy?: string
 }
@@ -100,7 +102,11 @@ export interface MerchantRule {
   updatedAt: number
 }
 
-export type AccountKind = 'bank' | 'card' | 'securities' | 'emoney'
+/**
+ * bank: 銀行口座 / card: クレジット / debit: デビット / emoney: 残高型 / touch: iD などのタッチ決済 / cash: 現金
+ * securities: NISA などの証券 / stock: 持ち株会 / other: そのほかの資産
+ */
+export type AccountKind = 'bank' | 'card' | 'debit' | 'emoney' | 'touch' | 'cash' | 'securities' | 'stock' | 'other'
 
 /** 明細 CSV の列番号 (0 始まり)。その列が無ければ null */
 export interface StatementColumns {
@@ -151,6 +157,16 @@ export interface Account {
   lastImportedOn: IsoDate | null
   /** kind が card のときだけ持つ */
   card?: CardSettings
+  /** card: 引き落とし口座 / debit: 銀行口座 / emoney: チャージ元 / touch: 元のカードか口座 */
+  linkedAccountId?: string
+  /** 使うのを終えた日。選択肢から外れるが、過去の記録には残る */
+  endedOn?: IsoDate
+  /** 一覧の先頭に固定する */
+  pinned?: boolean
+  /** kind が emoney のとき。使った日ではなくチャージした日に、チャージ元の支出として数える */
+  countOnCharge?: boolean
+  /** 証券や持ち株会に投じた金額 (円)。評価益の計算に使う */
+  principal?: number
   updatedAt: number
   deletedAt: number | null
 }
@@ -165,6 +181,8 @@ export interface BalanceSnapshot {
   amount: number
   source: 'csv' | 'manual'
   updatedAt: number
+  /** 入力を取り消した時刻 */
+  deletedAt?: number | null
 }
 
 /** 収支に含めない資金の移動 */
@@ -175,7 +193,7 @@ export interface Transfer {
   /** 現金や未登録の口座は null */
   fromAccountId: string | null
   toAccountId: string | null
-  /** 取り込んだ CSV の口座 */
+  /** 取り込んだ CSV の口座。手入力は 'manual' */
   sourceAccountId: string
   memo: string
   updatedAt: number
@@ -204,11 +222,37 @@ export interface CardBenefit {
   deletedAt: number | null
 }
 
+export type GoalIcon = 'car' | 'cat' | 'trip' | 'home'
+
 export interface SavingGoal {
   id: string
   name: string
   targetAmount: number
+  /** 口座の貯金のうち、この目標に割り当てた額 */
   currentAmount: number
+  /** 毎月の積み立て額 (円)。達成の見込みの計算に使う */
+  monthlyAmount?: number
+  icon?: GoalIcon
+  updatedAt: number
+  deletedAt: number | null
+}
+
+/** ローンと、前倒しの返済計画。金融機関への手続きはしない */
+export interface Loan {
+  id: string
+  name: string
+  /** balanceOn の時点の残り (円) */
+  balance: number
+  balanceOn: IsoDate
+  /** 年の金利。0.001% 単位の整数 (0.9% は 900) */
+  rateMilli: number
+  monthlyPayment: number
+  /** ボーナス返済。支払月に monthlyPayment へ上乗せする。なければ null */
+  bonus: { amount: number; months: number[] } | null
+  /** 計画: 毎月の追加 */
+  extraMonthly: number
+  /** 計画: すぐにまとめて返す額 */
+  lumpSum: number
   updatedAt: number
   deletedAt: number | null
 }

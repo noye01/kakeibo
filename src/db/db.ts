@@ -1,7 +1,7 @@
 import Dexie, { type DBCore, type DBCoreMutateRequest, type EntityTable, type Table } from 'dexie'
 import { defaultCategories } from '../domain/defaults'
 import { SYNC_KINDS, type SyncKind } from '../domain/sync'
-import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from '../domain/types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from '../domain/types'
 
 /** 未送信の変更があるレコード。内容は送信時に各テーブルから読む */
 export interface OutboxEntry {
@@ -24,8 +24,24 @@ export interface SyncState {
 
 const isSynced = (table: string): table is SyncKind => (SYNC_KINDS as readonly string[]).includes(table)
 
+/** 取り消しに使う、1 回の操作が変えたレコードの記録 */
+export interface JournalEntry {
+  kind: SyncKind
+  id: string
+  /** 操作の前の内容。操作で作ったものは undefined */
+  before: Stored | undefined
+  /** 操作の後の updatedAt。これと違えば、後から別の変更が入っている */
+  updatedAt: number
+}
+type Stored = { id: string; updatedAt: number; deletedAt?: number | null }
+export interface Journal {
+  /** 記録する対象の IndexedDB トランザクション。同時に走る同期の書き込みを含めないため */
+  trans: unknown
+  entries: Map<string, JournalEntry>
+}
+
 /** 同期対象への書き込みを、書き込みと同じトランザクションで outbox に記録する */
-const recordChanges = (down: DBCore) => ({
+const recordChanges = (journal: () => Journal | null) => (down: DBCore) => ({
   transaction: ((stores, mode, options) =>
     down.transaction(
       mode === 'readwrite' && stores.some(isSynced) ? [...new Set([...stores, 'outbox'])] : stores,
@@ -38,6 +54,16 @@ const recordChanges = (down: DBCore) => ({
     return {
       ...table,
       mutate: async (req: DBCoreMutateRequest) => {
+        const log = journal()
+        if (log?.trans === req.trans && (req.type === 'add' || req.type === 'put')) {
+          const values = req.values as Stored[]
+          const before = (await table.getMany({ trans: req.trans, keys: values.map((v) => v.id) })) as Array<Stored | undefined>
+          values.forEach((v, i) => {
+            const key = `${name}/${v.id}`
+            const prev = log.entries.get(key)
+            log.entries.set(key, { kind: name, id: v.id, before: prev ? prev.before : before[i], updatedAt: v.updatedAt })
+          })
+        }
         const res = await table.mutate(req)
         if ((req.type === 'add' || req.type === 'put') && req.values.length > 0)
           await down.table('outbox').mutate({
@@ -63,8 +89,11 @@ export class KakeiboDB extends Dexie {
   budgets!: EntityTable<Budget, 'id'>
   cardBenefits!: EntityTable<CardBenefit, 'id'>
   savingGoals!: EntityTable<SavingGoal, 'id'>
+  loans!: EntityTable<Loan, 'id'>
   outbox!: Table<OutboxEntry, [SyncKind, string]>
   meta!: EntityTable<SyncState, 'key'>
+  /** 取り消せる操作の実行中だけ持つ */
+  journal: Journal | null = null
 
   constructor(name = 'kakeibo') {
     super(name)
@@ -81,7 +110,8 @@ export class KakeiboDB extends Dexie {
     this.version(3).stores({ outbox: '[kind+id]', meta: 'key' })
     this.version(4).stores({ accounts: 'id', balanceSnapshots: 'id, accountId', transfers: 'id, date' })
     this.version(5).stores({ budgets: 'id', cardBenefits: 'id, accountId', savingGoals: 'id' })
-    this.use({ stack: 'dbcore', name: 'outbox', create: recordChanges })
+    this.version(6).stores({ loans: 'id' })
+    this.use({ stack: 'dbcore', name: 'outbox', create: recordChanges(() => this.journal) })
     this.on('populate', (tx) => {
       tx.table('categories').bulkAdd(defaultCategories())
     })

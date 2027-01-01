@@ -1,5 +1,5 @@
 import { addDays, addMonths, yearMonthOf } from './date'
-import type { CardBenefit, CardSettings, IsoDate, RecurringRule, Transaction, YearMonth } from './types'
+import type { CardBenefit, CardSettings, IsoDate, RecurringRule, Transaction, Transfer, YearMonth } from './types'
 
 export const DEFAULT_CARD: CardSettings = {
   closingDay: null,
@@ -38,8 +38,16 @@ export const paymentDate = (card: CardSettings, period: Period): IsoDate | null 
     ? null
     : dayIn(addMonths(yearMonthOf(period.to), card.paymentMonthOffset), card.paymentDay)
 
+/** 期間内の、カードからのチャージ。支出ではないが、引き落としの額に入る */
+const charges = (accountId: string, period: Period, transfers: readonly Transfer[]): number =>
+  transfers.reduce(
+    (sum, t) => (t.fromAccountId === accountId && t.deletedAt === null && t.date >= period.from && t.date <= period.to ? sum + t.amount : sum),
+    0,
+  )
+
 /** 期間内の決済額。返金 (カードに付いた収入) は差し引く */
-export const cardSpend = (accountId: string, period: Period, txs: readonly Transaction[]): number =>
+export const cardSpend = (accountId: string, period: Period, txs: readonly Transaction[], transfers: readonly Transfer[] = []): number =>
+  charges(accountId, period, transfers) +
   txs.reduce(
     (sum, t) =>
       t.accountId === accountId && t.deletedAt === null && t.date >= period.from && t.date <= period.to
@@ -80,12 +88,13 @@ export const summarizeCard = (
   txs: readonly Transaction[],
   benefits: readonly CardBenefit[],
   today: IsoDate,
+  transfers: readonly Transfer[] = [],
 ): CardSummary => {
   const period = closingPeriod(card.closingDay, today)
   const paysOn = paymentDate(card, period)
   let nextPayment: CardSummary['nextPayment'] = null
   for (let p = period, date = paysOn; date !== null && date >= today; ) {
-    nextPayment = { date, amount: cardSpend(accountId, p, txs) }
+    nextPayment = { date, amount: cardSpend(accountId, p, txs, transfers) }
     p = closingPeriod(card.closingDay, addDays(p.from, -1))
     date = paymentDate(card, p)
   }
@@ -97,7 +106,7 @@ export const summarizeCard = (
   const spent = card.target ? cardSpend(accountId, card.target, txs) : 0
   return {
     period,
-    spend: cardSpend(accountId, period, txs),
+    spend: cardSpend(accountId, period, txs, transfers),
     paysOn,
     nextPayment,
     year,

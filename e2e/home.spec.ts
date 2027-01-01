@@ -1,42 +1,37 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { noOverflow, openMoney, openTab, record } from './fixture'
 
-const openTab = (page: Page, name: string) => page.locator('.tabbar').getByRole('button', { name }).click()
-const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
-
-test('予算と貯金の目標を登録し、支出を反映する', async ({ page }) => {
+test('予算を決め、支出を反映する', async ({ page }) => {
   await page.goto('./')
   await page.getByRole('button', { name: '予算を決める' }).click()
   await page.getByRole('textbox', { name: '1 か月の予算 (円)' }).fill('200,000')
-  await page.getByRole('button', { name: '保存' }).click()
-  await expect(page.locator('.figure')).toHaveText('¥200,000')
-
-  await openTab(page, '入力')
-  await page.getByRole('textbox', { name: '金額' }).fill('82400')
-  await page.getByRole('button', { name: '登録', exact: true }).click()
-  await openTab(page, 'ホーム')
-  await expect(page.locator('.figure')).toHaveText('¥117,600')
-  await expect(page.getByRole('progressbar', { name: '予算の使用率' })).toHaveAttribute('aria-valuenow', '41')
-  await expect(page.locator('.week .now')).toContainText('¥82,400')
-
-  await page.getByRole('button', { name: '追加' }).click()
-  await page.getByRole('textbox', { name: '目標の名前' }).fill('旅行')
-  await page.getByRole('textbox', { name: '目標額 (円)' }).fill('200000')
-  await page.getByRole('textbox', { name: '今の額 (円)' }).fill('128000')
-  await page.getByRole('button', { name: '保存' }).click()
-  await expect(page.locator('.goal')).toContainText('64%')
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect(page.locator('.mid .figure')).toHaveText('¥200,000')
+  await record(page, 82_400)
+  await expect(page.locator('.mid .figure')).toHaveText('¥117,600')
+  await expect(page.locator('.week [aria-pressed=true]')).toHaveAttribute('aria-label', /¥82,400/)
+  await page.getByRole('button', { name: '使った額' }).click()
+  await expect(page.locator('.mid')).toContainText('予算 ¥200,000 の 41%')
   expect(await noOverflow(page)).toBe(true)
 })
 
 test('カードの設定、決済額、年会費の回収、定期払いを表示する', async ({ page }) => {
   await page.goto('./')
-  await openTab(page, '口座')
-  await page.getByRole('combobox', { name: '口座の種類' }).selectOption('card')
-  await page.getByRole('textbox', { name: '口座の名前' }).fill('テストカード')
-  await page.getByRole('button', { name: '追加' }).click()
-  await page.getByRole('button', { name: '利用状況と設定' }).click()
-
+  await openMoney(page, 'カード')
+  await page.getByRole('button', { name: '支払い方法を追加する' }).click()
+  await page.getByRole('button', { name: 'クレジット' }).click()
+  await page.getByRole('textbox', { name: '名前' }).fill('テストカード')
   await page.getByRole('combobox', { name: '締め日' }).selectOption({ label: '末日' })
-  await page.getByRole('combobox', { name: '支払日' }).selectOption('10')
+  await page.getByRole('combobox', { name: '引き落とし日' }).selectOption('10')
+  await page.getByRole('dialog').getByRole('button', { name: '追加する' }).click()
+  const openCard = async () => {
+    await openMoney(page, 'カード')
+    await page.getByRole('button', { name: /^テストカード/ }).click()
+    await page.getByRole('button', { name: '年会費・特典・目標を見る' }).click()
+  }
+  await openCard()
+
+  await page.getByRole('button', { name: 'カードの設定を変更' }).click()
   await page.getByRole('textbox', { name: '年会費 (円)' }).fill('5500')
   await page.getByRole('textbox', { name: 'ポイント還元率 (%)' }).fill('0.5')
   await page.getByRole('textbox', { name: '決済額の目標 (円)' }).fill('1000000')
@@ -47,26 +42,20 @@ test('カードの設定、決済額、年会費の回収、定期払いを表�
   await page.getByRole('button', { name: '保存' }).click()
   await expect(page.getByText('あと ¥1,000,000')).toBeVisible()
 
-  await openTab(page, '入力')
-  await page.getByRole('textbox', { name: '金額' }).fill('100000')
-  await page.getByRole('combobox', { name: '支払いに使ったカード' }).selectOption({ label: 'テストカード' })
-  await page.getByRole('button', { name: '登録', exact: true }).click()
-
-  await openTab(page, 'ホーム')
+  await record(page, 100_000)
   await page.getByRole('button', { name: '設定', exact: true }).click()
   await page.getByPlaceholder('金額').fill('1490')
   await page.getByPlaceholder('メモ (例: 家賃)').fill('動画配信')
   await page.getByRole('combobox', { name: '日', exact: true }).selectOption('1')
-  await page.getByRole('combobox', { name: '支払いに使うカード', exact: true }).selectOption({ label: 'テストカード' })
+  await page.locator('.rule-form').getByRole('combobox', { name: /支払い/ }).selectOption({ label: 'テストカード' })
   await page.locator('.rule-form').getByRole('button', { name: '追加' }).click()
+  await expect(page.locator('.rule-list')).toContainText('動画配信')
 
   await openTab(page, 'ホーム')
-  await page.getByRole('button', { name: /テストカード.*¥100,000/ }).click()
-  await expect(page.locator('.plastic')).toContainText('¥100,000')
-  await expect(page.getByText('あと ¥900,000')).toBeVisible()
+  await openCard()
+  await expect(page.locator('.plastic')).toContainText('¥10')
   await expect(page.getByText('あと ¥5,000')).toBeVisible()
   await expect(page.getByText('月 ¥1,490')).toBeVisible()
-
   await page.getByText('使った特典を記録する').click()
   await page.getByRole('textbox', { name: '特典の名前' }).fill('優待券')
   await page.getByRole('textbox', { name: '円に換算した額' }).fill('2000')
@@ -74,5 +63,5 @@ test('カードの設定、決済額、年会費の回収、定期払いを表�
   await expect(page.getByText('あと ¥3,000')).toBeVisible()
   expect(await noOverflow(page)).toBe(true)
   await page.getByRole('button', { name: '戻る' }).click()
-  await expect(page.getByRole('heading', { name: '口座', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'お金', exact: true })).toBeVisible()
 })

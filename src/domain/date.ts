@@ -42,3 +42,17 @@ export const formatYearMonth = (ym: YearMonth): string => {
 }
 
 export const formatMonthDay = (date: IsoDate): string => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`
+
+/** from から to までの日数 */
+export const daysUntil = (from: IsoDate, to: IsoDate): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
+
+export const daysInMonth = (ym: YearMonth): number => {
+  const [y, m] = ym.split('-').map(Number)
+  return new Date(y, m, 0).getDate()
+}
+
+/** 今日、昨日、それより前は月日 */
+export const formatDay = (date: IsoDate, now: IsoDate): string => {
+  const n = daysUntil(date, now)
+  return n === 0 ? '今日' : n === 1 ? '昨日' : formatMonthDay(date)
+}

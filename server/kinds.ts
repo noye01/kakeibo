@@ -1,4 +1,4 @@
-import { isAccount, isBalanceSnapshot, isBudget, isCardBenefit, isCategory, isInboxItem, isMerchantRule, isRecurringRule, isSavingGoal, isTransaction, isTransfer } from '../src/domain/backup'
+import { isAccount, isBalanceSnapshot, isBudget, isCardBenefit, isCategory, isInboxItem, isLoan, isMerchantRule, isRecurringRule, isSavingGoal, isTransaction, isTransfer } from '../src/domain/backup'
 import type { SyncChange, SyncKind } from '../src/domain/sync'
 
 const guards: Record<SyncKind, (v: unknown) => boolean> = {
@@ -13,6 +13,7 @@ const guards: Record<SyncKind, (v: unknown) => boolean> = {
   budgets: isBudget,
   cardBenefits: isCardBenefit,
   savingGoals: isSavingGoal,
+  loans: isLoan,
 }
 
 export const isSyncChange = (v: unknown): v is SyncChange => {

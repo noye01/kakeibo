@@ -1,15 +1,10 @@
-import { addDays, yearMonthOf } from './date'
+import { addDays, daysInMonth, yearMonthOf } from './date'
 import type { Budget, IsoDate, Transaction, YearMonth } from './types'
 
 /** その月に適用する予算 (円)。予算なしは null */
 export const budgetFor = (month: YearMonth, budgets: readonly Budget[]): number | null =>
   budgets.reduce<Budget | null>((a, b) => (b.fromMonth <= month && (a === null || b.fromMonth > a.fromMonth) ? b : a), null)
     ?.amount || null
-
-const daysInMonth = (month: YearMonth) => {
-  const [y, m] = month.split('-').map(Number)
-  return new Date(y, m, 0).getDate()
-}
 
 export interface BudgetStatus {
   remaining: number

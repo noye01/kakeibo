@@ -1,8 +1,11 @@
 import { v7 as uuidv7 } from 'uuid'
+import Dexie from 'dexie'
+import { settle } from '../domain/accounts'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
-import { addDays } from '../domain/date'
+import { budgetFor } from '../domain/budget'
+import { addDays, addMonths } from '../domain/date'
 import { generateRecurring, isRecurringId } from '../domain/recurring'
-import { maxMonth, mergeRecord, type SyncKind } from '../domain/sync'
+import { maxMonth, mergeRecord, SYNC_KINDS, type SyncKind } from '../domain/sync'
 import {
   balanceId,
   budgetId,
@@ -29,6 +32,7 @@ import type {
   Category,
   InboxItem,
   IsoDate,
+  Loan,
   MerchantRule,
   RecurringRule,
   SavingGoal,
@@ -38,7 +42,7 @@ import type {
   TxType,
   YearMonth,
 } from '../domain/types'
-import type { KakeiboDB } from './db'
+import type { JournalEntry, KakeiboDB } from './db'
 
 export interface TxInput {
   date: IsoDate
@@ -46,7 +50,7 @@ export interface TxInput {
   amount: number
   categoryId: string
   memo: string
-  /** 支払いに使った口座。null は口座を外す。編集時に省略すると変更しない */
+  /** 使った支払い方法か口座。null は外す。編集時に省略すると変更しない */
   accountId?: string | null
 }
 
@@ -78,6 +82,14 @@ interface MatchContext {
   linked: Set<string>
   transfers: Transfer[]
 }
+
+/** 口座の変更。undefined を渡した項目は外す */
+export type AccountInput = { id?: string; kind: AccountKind; name: string } & Partial<
+  Pick<Account, 'linkedAccountId' | 'pinned' | 'countOnCharge' | 'principal' | 'endedOn'>
+>
+
+/** 取り消しに渡す、1 回の操作の記録 */
+export type Undo = JournalEntry[]
 
 const FALLBACK_INCOME = 'cat-other-in'
 const SALARY_CATEGORY = 'cat-salary'
@@ -192,6 +204,11 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       unconfirmed: !learned,
       updatedAt: after(t.updatedAt),
     })
+  }
+
+  /** 手入力の振替。どの口座の CSV にも属さないので、あとで取り込んだ明細と照合される */
+  const addManualTransfer = async (fromAccountId: string | null, toAccountId: string, date: IsoDate, amount: number, memo: string) => {
+    await db.transfers.add({ id: uuidv7(), date, amount, fromAccountId, toAccountId, sourceAccountId: 'manual', memo, updatedAt: clock(), deletedAt: null })
   }
 
   const loadContext = async (): Promise<MatchContext> => {
@@ -349,17 +366,21 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     async addTransaction({ accountId, ...input }: TxInput): Promise<string> {
       const now = clock()
       const id = uuidv7()
-      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null, ...(await createdBy()), ...(accountId && { accountId }) })
+      const paid = accountId ? settle(accountId, await db.accounts.toArray()) : {}
+      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null, ...(await createdBy()), ...paid })
       return id
     },
 
     async updateTransaction(id: string, { accountId, ...input }: TxInput): Promise<void> {
-      await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
+      await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, db.accounts, async () => {
         const prev = await db.transactions.get(id)
         if (!prev) return
+        // 支払い方法を変えないときは、記録した時点の結び付け先を保つ
+        const keep = accountId === undefined || accountId === (prev.viaAccountId ?? prev.accountId ?? null)
+        const paid = keep || !accountId ? {} : settle(accountId, await db.accounts.toArray())
         await db.transactions.update(id, {
           ...input,
-          ...(accountId !== undefined && { accountId: accountId ?? undefined }),
+          ...(!keep && { accountId: undefined, viaAccountId: undefined, ...paid }),
           ...(prev.unconfirmed === undefined ? {} : { unconfirmed: false }),
           updatedAt: after(prev.updatedAt),
         })
@@ -506,20 +527,33 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       })
     },
 
-    async saveAccount(a: { id?: string; kind: AccountKind; name: string }): Promise<string> {
-      const id = a.id ?? uuidv7()
-      const prev = await db.accounts.get(id)
-      await db.accounts.put({
-        id,
-        kind: a.kind,
-        name: a.name,
-        format: prev?.format ?? null,
-        lastImportedOn: prev?.lastImportedOn ?? null,
-        ...(prev?.card && { card: prev.card }),
-        updatedAt: after(prev?.updatedAt),
-        deletedAt: null,
+    async saveAccount({ id = uuidv7(), ...input }: AccountInput): Promise<string> {
+      return db.transaction('rw', db.accounts, db.transactions, async () => {
+        const prev = await db.accounts.get(id)
+        const next: Account = { format: null, lastImportedOn: null, ...prev, ...input, id, updatedAt: after(prev?.updatedAt), deletedAt: null }
+        await db.accounts.put(next)
+        // 結び付け先を後から決めたときは、それまでの記録も結び付け先の支払いにする
+        if (prev && !prev.linkedAccountId && next.linkedAccountId) {
+          const paid = settle(id, await db.accounts.toArray())
+          if (paid.viaAccountId)
+            for (const t of await db.transactions.filter((t) => t.accountId === id && t.deletedAt === null).toArray())
+              await db.transactions.update(t.id, { accountId: paid.accountId, viaAccountId: t.viaAccountId ?? id, updatedAt: after(t.updatedAt) })
+        }
+        return id
       })
-      return id
+    },
+
+    /** 残高型へのチャージを、支出に数えない振替として記録する */
+    async addCharge(accountId: string, date: IsoDate, amount: number): Promise<void> {
+      const a = await db.accounts.get(accountId)
+      if (!a) throw new Error('支払い方法が見つかりません')
+      const from = a.linkedAccountId ? settle(a.linkedAccountId, await db.accounts.toArray()).accountId : null
+      await addManualTransfer(from, accountId, date, amount, 'チャージ')
+    },
+
+    /** 口座への入金を、収入に数えない振替として記録する。一覧にない口座 (家族の口座など) からは null */
+    async addDeposit(fromAccountId: string | null, accountId: string, date: IsoDate, amount: number): Promise<void> {
+      await addManualTransfer(fromAccountId, accountId, date, amount, '口座への入金')
     },
 
     /** カードの設定を保存する。通知の経路を割り当てたときは、記録済みの支払いにも適用する */
@@ -556,16 +590,58 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       await db.budgets.put({ id, fromMonth, amount, updatedAt: after(prev?.updatedAt) })
     },
 
-    async saveGoal(g: Pick<SavingGoal, 'name' | 'targetAmount' | 'currentAmount'> & { id?: string }): Promise<void> {
+    async saveGoal(g: Pick<SavingGoal, 'name' | 'targetAmount' | 'currentAmount' | 'monthlyAmount' | 'icon'> & { id?: string }): Promise<void> {
       const id = g.id ?? uuidv7()
       const prev = await db.savingGoals.get(id)
-      const { name, targetAmount, currentAmount } = g
-      await db.savingGoals.put({ id, name, targetAmount, currentAmount, updatedAt: after(prev?.updatedAt), deletedAt: null })
+      await db.savingGoals.put({ ...prev, ...g, id, updatedAt: after(prev?.updatedAt), deletedAt: null })
     },
 
     async deleteGoal(id: string): Promise<void> {
       const now = after((await db.savingGoals.get(id))?.updatedAt)
       await db.savingGoals.update(id, { deletedAt: now, updatedAt: now })
+    },
+
+    async saveLoan({ id = uuidv7(), ...l }: Omit<Loan, 'id' | 'updatedAt' | 'deletedAt'> & { id?: string }): Promise<string> {
+      const prev = await db.loans.get(id)
+      await db.loans.put({ ...l, id, updatedAt: after(prev?.updatedAt), deletedAt: null })
+      return id
+    },
+
+    async deleteLoan(id: string): Promise<void> {
+      const now = after((await db.loans.get(id))?.updatedAt)
+      await db.loans.update(id, { deletedAt: now, updatedAt: now })
+    },
+
+    /** 操作を 1 つのトランザクションで実行し、取り消しに使う記録を返す */
+    async undoable(run: () => Promise<unknown>): Promise<Undo> {
+      return db.transaction('rw', [...SYNC_KINDS.map((k) => db.table(k)), db.outbox, db.meta], async () => {
+        const entries: Map<string, JournalEntry> = new Map()
+        db.journal = { trans: Dexie.currentTransaction.idbtrans, entries }
+        try {
+          await run()
+        } finally {
+          db.journal = null
+        }
+        return [...entries.values()]
+      })
+    },
+
+    /** 操作が変えたレコードだけを元に戻す。後から別の変更が入ったものは触らない */
+    async undo(entries: Undo): Promise<void> {
+      await db.transaction('rw', SYNC_KINDS.map((k) => db.table(k)), async () => {
+        for (const e of entries) {
+          const table = db.table<{ id: string; updatedAt: number }>(e.kind)
+          const now = await table.get(e.id)
+          if (!now || now.updatedAt !== e.updatedAt) continue
+          const updatedAt = after(now.updatedAt)
+          // 予算と店名の学習には削除がない。予算は前の月の額に戻し、学習はカテゴリを空にして無効にする
+          const removed =
+            e.kind === 'budgets' ? { ...now, amount: budgetFor(addMonths((now as unknown as Budget).fromMonth, -1), await db.budgets.toArray()) ?? 0 }
+            : e.kind === 'merchantRules' ? { ...now, categoryId: '' }
+            : { ...now, deletedAt: updatedAt }
+          await table.put({ ...(e.before ?? removed), updatedAt })
+        }
+      })
     },
 
     /** 口座を一覧から外す。取り込んだ取引と振替は残す */
@@ -677,9 +753,11 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
 
     /** 起動時に呼ぶ。生成した取引件数を返す */
     async applyRecurring(today: IsoDate): Promise<number> {
-      return db.transaction('rw', db.recurringRules, db.transactions, async () => {
+      return db.transaction('rw', db.recurringRules, db.transactions, db.accounts, async () => {
         const rules = await db.recurringRules.toArray()
-        const gen = generateRecurring(rules, today)
+        const accounts = await db.accounts.toArray()
+        const generated = generateRecurring(rules, today)
+        const gen = { ...generated, transactions: generated.transactions.map((t) => (t.accountId ? { ...t, ...settle(t.accountId, accounts) } : t)) }
         const now = clock()
         // 相手の端末が生成した分は、削除済みを含めて作り直さない
         const existing = await db.transactions.bulkGet(gen.transactions.map((t) => t.id))
@@ -704,7 +782,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     },
 
     async exportBackup(): Promise<Backup> {
-      const [transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals] = await Promise.all([
+      const [transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals, loans] = await Promise.all([
         db.transactions.toArray(),
         db.categories.toArray(),
         db.recurringRules.toArray(),
@@ -716,15 +794,16 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         db.budgets.toArray(),
         db.cardBenefits.toArray(),
         db.savingGoals.toArray(),
+        db.loans.toArray(),
       ])
       return buildBackup(
-        { transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals },
+        { transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals, loans },
         clock(),
       )
     },
 
     async importBackup(b: Backup): Promise<ImportSummary> {
-      const tables = [...allTables, db.recurringRules, db.budgets, db.cardBenefits, db.savingGoals]
+      const tables = [...allTables, db.recurringRules, db.budgets, db.cardBenefits, db.savingGoals, db.loans]
       return db.transaction('rw', tables, async () => {
         const apply = async <T extends { id: string; updatedAt: number }>(
           kind: SyncKind,
@@ -743,6 +822,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         await apply<Budget>('budgets', db.budgets, b.budgets)
         await apply<CardBenefit>('cardBenefits', db.cardBenefits, b.cardBenefits)
         await apply<SavingGoal>('savingGoals', db.savingGoals, b.savingGoals)
+        await apply<Loan>('loans', db.loans, b.loans)
         const by = await createdBy()
         return {
           transactions: await apply<Transaction>(

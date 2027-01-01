@@ -4,6 +4,7 @@ import { createApp } from '../server/app'
 import { Pairing } from '../server/pairing'
 import { loadAssets } from '../server/static'
 import { Store } from '../server/store'
+import { openTab, record } from './fixture'
 
 // 実環境は HTTPS。ここでは localhost を安全なオリジンとして扱う Chromium でだけ、HTTP のまま検証する
 test.skip(({ browserName }) => browserName !== 'chromium', 'WebKit は HTTP の localhost で Secure 属性の Cookie を保存しない')
@@ -50,12 +51,16 @@ const openApp = async (context: BrowserContext, member: string): Promise<{ page:
 }
 
 const add = async (page: Page, amount: string, memo: string) => {
-  await page.getByRole('button', { name: '入力' }).click()
-  await page.getByRole('textbox', { name: '金額' }).fill(amount)
-  await page.getByRole('textbox', { name: 'メモ' }).fill(memo)
-  await page.getByRole('button', { name: '登録', exact: true }).click()
-  await expect(page.getByText('を登録しました')).toBeVisible()
+  await record(page, amount, memo)
+  await expect(page.locator('.toast')).toContainText(`${memo} ¥`)
 }
+const openHistory = async (page: Page) => {
+  await openTab(page, 'ホーム')
+  await page.getByRole('button', { name: 'すべて見る' }).click()
+}
+/** その記録が、名前付きの 1 行として履歴に出る */
+const expectRow = (page: Page, memo: string, member: string) =>
+  expect(page.locator('.history .row').filter({ hasText: memo })).toContainText(member)
 
 test('2 台で登録し、PC の停止中の入力も再開後に同期される', async ({ browser }) => {
   const [ca, cb] = [await browser.newContext(), await browser.newContext()]
@@ -65,8 +70,8 @@ test('2 台で登録し、PC の停止中の入力も再開後に同期される
   await add(a.page, '1280', 'スーパー')
   await expect.poll(() => store.db.prepare("SELECT COUNT(*) AS n FROM records WHERE kind = 'transactions'").get()!.n).toBe(1)
   await b.page.locator('.sync-bar').click()
-  await b.page.locator('.tabbar').getByRole('button', { name: '履歴' }).click()
-  await expect(b.page.getByText('たろうスーパー')).toBeVisible()
+  await openHistory(b.page)
+  await expectRow(b.page, 'スーパー', 'たろう')
 
   await a.page.evaluate(() => navigator.serviceWorker.ready.then(() => {}))
   await stop()
@@ -82,10 +87,10 @@ test('2 台で登録し、PC の停止中の入力も再開後に同期される
     await p.locator('.sync-bar').click()
     await expect(p.locator('.sync-bar')).toHaveText(/^最終同期 [^・]*$/)
   }
-  await b.page.locator('.tabbar').getByRole('button', { name: '履歴' }).click()
-  await expect(b.page.getByText('たろう外出中')).toBeVisible()
+  await openHistory(b.page)
+  await expectRow(b.page, '外出中', 'たろう')
 
-  await a.page.locator('.tabbar').getByRole('button', { name: 'ホーム' }).click()
+  await openTab(a.page, 'ホーム')
   await a.page.getByRole('button', { name: '設定', exact: true }).click()
   await expect(a.page.getByText('重複の可能性がある取引 (1 組)')).toBeVisible()
   await a.page.getByText('はなこ: 食費 同じ買い物').locator('..').getByRole('button').click()
@@ -139,6 +144,6 @@ test('登録を取り消した端末は、データを残したまま再登録�
   await page.getByRole('textbox', { name: '登録コード' }).fill(pairing.issue('たろう'))
   await page.getByRole('button', { name: '登録', exact: true }).first().click()
   await expect(page.locator('.pair')).toHaveCount(0)
-  await page.locator('.tabbar').getByRole('button', { name: '履歴' }).click()
-  await expect(page.getByText('残す')).toBeVisible()
+  await openHistory(page)
+  await expect(page.locator('.history')).toContainText('残す')
 })

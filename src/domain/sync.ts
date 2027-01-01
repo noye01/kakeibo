@@ -1,4 +1,4 @@
-import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
 
 /** 同期対象のレコード種別。Dexie のテーブル名と一致させる */
 export interface SyncRecords {
@@ -13,11 +13,12 @@ export interface SyncRecords {
   budgets: Budget
   cardBenefits: CardBenefit
   savingGoals: SavingGoal
+  loans: Loan
 }
 export type SyncKind = keyof SyncRecords
 export const SYNC_KINDS: readonly SyncKind[] = [
   'transactions', 'categories', 'recurringRules', 'inboxItems', 'merchantRules',
-  'accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals',
+  'accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals', 'loans',
 ]
 export type SyncChange = { [K in SyncKind]: { kind: K; record: SyncRecords[K] } }[SyncKind]
 

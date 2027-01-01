@@ -1,5 +1,6 @@
 package io.github.noye01.kakeibo
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.Toast
+import android.window.OnBackInvokedDispatcher
 
 /** 同梱した画面を表示する */
 class MainActivity : Activity(), NativeBridge.Host {
@@ -23,6 +25,7 @@ class MainActivity : Activity(), NativeBridge.Host {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         webView = AppWebView(this, this).apply {
+            setBackgroundColor(getColor(R.color.background))
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(
                     view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams
@@ -51,6 +54,19 @@ class MainActivity : Activity(), NativeBridge.Host {
         setContentView(root)
         receivePairingLink(intent)
         webView.open()
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::goBack)
+        }
+    }
+
+    /** Android 12 以前の「戻る」。13 以降は onCreate で登録した処理が呼ばれる */
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = goBack()
+
+    /** 開いているシートや画面を閉じる。ホームでは、アプリを終了せずに背面へ移す */
+    private fun goBack() = webView.evaluateJavascript("!!(window.kakeiboBack && window.kakeiboBack())") { closed ->
+        if (closed != "true") moveTaskToBack(true)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react'
 import { expenseChangeRatio, monthlyTrend, summarizeMonth } from '../domain/aggregate'
-import { addMonths, currentYearMonth } from '../domain/date'
+import { addMonths } from '../domain/date'
 import { formatSignedYen, formatYen } from '../domain/money'
 import type { MonthTotals } from '../domain/aggregate'
 import { useAllCategories, useTransactionsBetween } from './hooks'
 import { MonthNav } from './MonthNav'
+import { ScreenHead } from './ScreenHead'
 
 const pct = (r: number) => `${(r * 100).toFixed(1)}%`
 
-export function ReportScreen() {
-  const [month, setMonth] = useState(currentYearMonth())
+export function ReportScreen({ initial, onBack }: { initial: string; onBack: () => void }) {
+  const [month, setMonth] = useState(initial)
   const categories = useAllCategories()
   const from = addMonths(month, -11)
   const txs = useTransactionsBetween(`${from}-01`, `${month}-31`)
@@ -22,6 +23,7 @@ export function ReportScreen() {
 
   return (
     <section>
+      <ScreenHead title="レポート" onBack={onBack} />
       <MonthNav month={month} onChange={setMonth} />
 
       <dl className="summary">
@@ -36,7 +38,7 @@ export function ReportScreen() {
         )}
       </p>
 
-      <h3 className="section-title">カテゴリ別支出</h3>
+      <h3 className="section-title">費目ごとの支出</h3>
       {summary.expenseByCategory.length === 0 && <p className="empty">支出はありません</p>}
       <ul className="cat-bars">
         {summary.expenseByCategory.map((c) => (

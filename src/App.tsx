@@ -1,92 +1,112 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { Account, Transaction } from './domain/types'
 import { startNoticeIngestion } from './native'
 import { sharing, startSync } from './sync/client'
-import { AccountsScreen } from './ui/AccountsScreen'
-import { HomeScreen } from './ui/HomeScreen'
+import { useBack } from './ui/back'
+import { CardScreen } from './ui/CardScreen'
 import { HistoryScreen } from './ui/HistoryScreen'
-import { useInbox } from './ui/hooks'
+import { HomeScreen } from './ui/HomeScreen'
+import { DataProvider, useAccounts, useData } from './ui/hooks'
 import { InboxPanel } from './ui/InboxPanel'
+import { MethodSheet } from './ui/MethodSheet'
+import { MoneyScreen, type MoneyTab } from './ui/MoneyScreen'
+import { NavBar } from './ui/NavBar'
 import { PairCard } from './ui/PairCard'
 import { PushPrompt } from './ui/PushRow'
+import { RecordScreen } from './ui/RecordScreen'
 import { ReportScreen } from './ui/ReportScreen'
 import { repo } from './ui/repo'
+import { ScreenHead } from './ui/ScreenHead'
 import { SettingsScreen } from './ui/SettingsScreen'
 import { SyncBar } from './ui/SyncBar'
-import { TxForm } from './ui/TxForm'
+import { Toast } from './ui/toast'
+import { TxSheet } from './ui/TxSheet'
 
-const icon = (d: string) => (
-  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d={d} />
-  </svg>
-)
-
-const TABS = [
-  { id: 'home', label: 'ホーム', icon: icon('M4 11l8-7 8 7v9h-5v-6H9v6H4z') },
-  { id: 'history', label: '履歴', icon: icon('M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01') },
-  { id: 'input', label: '入力', icon: icon('M12 5v14M5 12h14') },
-  { id: 'accounts', label: '口座', icon: icon('M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18') },
-  { id: 'report', label: 'レポート', icon: icon('M4 20V10M10 20V4M16 20v-7M22 20H2') },
-] as const
-type TabId = (typeof TABS)[number]['id']
-/** 設定は下部のタブに置かず、ホームから開く */
-type ScreenId = TabId | 'settings'
+/** home と money は下のバーから、ほかはその中から開く */
+type Screen =
+  | { id: 'home' | 'money' | 'record' | 'history' | 'settings' | 'inbox' }
+  | { id: 'report'; month: string }
+  | { id: 'card'; accountId: string }
 
 export default function App() {
-  const [tab, setTab] = useState<ScreenId>('home')
-  /** 詳細を表示しているカード */
-  const [cardId, setCardId] = useState<string | null>(null)
-
   useEffect(() => {
     const stops = [startSync(), startNoticeIngestion(repo)]
     return () => stops.forEach((stop) => stop())
   }, [])
-
-  const inbox = useInbox()
-  const todo = inbox.unconfirmed.length + inbox.pending.length
-
-  const open = (screen: ScreenId, card: string | null = null) => {
-    setTab(screen)
-    setCardId(card)
-    window.scrollTo(0, 0)
-  }
-
   return (
-    <div className="app">
+    <>
+      <div className="app"><DataProvider><Screens /></DataProvider></div>
+      <Toast />
+    </>
+  )
+}
+
+function Screens() {
+  const [screen, setScreen] = useState<Screen>({ id: 'home' })
+  const [base, setBase] = useState<'home' | 'money'>('home')
+  const [moneyTab, setMoneyTab] = useState<MoneyTab>('asset')
+  const [method, setMethod] = useState<string | null>(null)
+  const [editing, setEditing] = useState<Transaction | null>(null)
+  const { inbox } = useData()
+
+  // ホームとお金は、戻ったときに前の位置から見られるようにする
+  const scroll = useRef({ home: 0, money: 0 })
+  const open = (next: Screen) => {
+    if (screen.id === 'home' || screen.id === 'money') scroll.current[screen.id] = window.scrollY
+    if (next.id === 'home' || next.id === 'money') setBase(next.id)
+    setScreen(next)
+  }
+  useLayoutEffect(() => {
+    window.scrollTo(0, screen.id === 'home' || screen.id === 'money' ? scroll.current[screen.id] : 0)
+  }, [screen.id])
+  const back = () => open({ id: base })
+  const home = () => { scroll.current.home = 0; open({ id: 'home' }) }
+  // 「お金」からの「戻る」はホームへ、その中の画面からは元の画面へ
+  useBack(screen.id !== 'home', () => (screen.id === 'money' ? home() : back()))
+
+  const openMoney = (tab: MoneyTab) => {
+    scroll.current.money = 0
+    setMoneyTab(tab)
+    open({ id: 'money' })
+  }
+  return (
+    <>
       <main>
         {sharing && <SyncBar />}
         {sharing && <PairCard />}
         {sharing && <PushPrompt />}
-        {tab === 'home' && (
-          <HomeScreen
-            todo={todo}
-            onOpenInbox={() => open('input')}
-            onOpenSettings={() => open('settings')}
-            onOpenAccounts={() => open('accounts')}
-            onOpenCard={(id) => open('accounts', id)}
-            onOpenHistory={() => open('history')}
-          />
-        )}
-        {tab === 'input' && (
+        <HomeScreen
+          visible={screen.id === 'home'}
+          onOpenInbox={() => open({ id: 'inbox' })}
+          onOpenSettings={() => open({ id: 'settings' })}
+          onOpenHistory={() => open({ id: 'history' })}
+          onOpenReport={(month) => open({ id: 'report', month })}
+          onOpenMoney={openMoney}
+          onOpenMethod={(a) => setMethod(a.id)}
+          onEdit={setEditing}
+        />
+        <MoneyScreen visible={screen.id === 'money'} tab={moneyTab} onTab={setMoneyTab} onOpenMethod={(a: Account) => setMethod(a.id)} />
+        {screen.id === 'record' && <RecordScreen onDone={home} />}
+        {screen.id === 'history' && <HistoryScreen onBack={back} onEdit={setEditing} />}
+        {screen.id === 'report' && <ReportScreen initial={screen.month} onBack={back} />}
+        {screen.id === 'settings' && <SettingsScreen onBack={back} />}
+        {screen.id === 'inbox' && (
           <section>
+            <ScreenHead title="自動記録の確認" onBack={back} />
+            {inbox.pending.length + inbox.unconfirmed.length + inbox.merged.length === 0 && <p className="empty">確認が要るものはありません</p>}
             <InboxPanel {...inbox} />
-            <h2 className="screen-title">記録する</h2>
-            <TxForm />
           </section>
         )}
-        {tab === 'history' && <HistoryScreen />}
-        {tab === 'report' && <ReportScreen />}
-        {tab === 'accounts' && <AccountsScreen cardId={cardId} onOpenCard={(id) => open('accounts', id)} />}
-        {tab === 'settings' && <SettingsScreen onBack={() => open('home')} />}
+        {screen.id === 'card' && <Card id={screen.accountId} onBack={back} />}
       </main>
-      <nav className="tabbar" aria-label="画面切替">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} className={t.id === 'input' ? 'input-tab' : undefined} onClick={() => open(t.id)}>
-            {t.icon}
-            {t.label}
-            {t.id === 'input' && todo > 0 && <span className="badge" aria-label={`確認待ち ${todo} 件`}>{todo}</span>}
-          </button>
-        ))}
-      </nav>
-    </div>
+      <NavBar active={base} adding={screen.id === 'record'} onSelect={(id) => open({ id })} onAdd={() => (screen.id === 'record' ? back() : open({ id: 'record' }))} />
+      {method && <MethodSheet key={method} id={method} onClose={() => setMethod(null)} onOpenCard={(accountId) => open({ id: 'card', accountId })} />}
+      {editing && <TxSheet key={editing.id} tx={editing} onClose={() => setEditing(null)} />}
+    </>
   )
+}
+
+function Card({ id, onBack }: { id: string; onBack: () => void }) {
+  const account = useAccounts().find((a) => a.id === id)
+  return account ? <CardScreen account={account} onBack={onBack} /> : null
 }

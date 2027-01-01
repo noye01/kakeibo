@@ -24,6 +24,8 @@ interface NativeBridge {
 declare global {
   interface Window {
     KakeiboNative?: NativeBridge
+    /** 端末の「戻る」を画面に伝える (ui/back.ts) */
+    kakeiboBack?: () => boolean
   }
 }
 

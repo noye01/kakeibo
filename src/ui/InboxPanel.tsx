@@ -105,7 +105,6 @@ export function InboxPanel({ unconfirmed, pending, merged }: Props) {
   if (unconfirmed.length + pending.length + merged.length === 0) return null
   return (
     <div className="card inbox">
-      <h3>自動記録の確認</h3>
       {pending.length > 0 && (
         <>
           <h4>確認が必要 ({pending.length} 件)</h4>

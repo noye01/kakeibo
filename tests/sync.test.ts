@@ -216,7 +216,7 @@ describe('口座・予算・カードの同期', () => {
     const a = await addPhone('A')
     const b = await addPhone('B')
     await fill(a)
-    const unknown: string[] = ['accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals']
+    const unknown: string[] = ['accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals', 'loans']
     let calls = 0
     const old: Send = async (path, body) => {
       if (++calls > 10) throw new Error('同期が終わらない')

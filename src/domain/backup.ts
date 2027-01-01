@@ -1,9 +1,9 @@
 import { isIsoDate } from './date'
 import { isValidAmount } from './money'
-import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
 
 export const BACKUP_FORMAT = 'kakeibo-backup'
-export const BACKUP_VERSION = 4
+export const BACKUP_VERSION = 5
 
 export interface Backup {
   format: typeof BACKUP_FORMAT
@@ -23,6 +23,8 @@ export interface Backup {
   budgets: Budget[]
   cardBenefits: CardBenefit[]
   savingGoals: SavingGoal[]
+  /** version 5 で追加 */
+  loans: Loan[]
 }
 
 export const buildBackup = (
@@ -36,6 +38,7 @@ const isStr = (v: unknown): v is string => typeof v === 'string'
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isType = (v: unknown) => v === 'income' || v === 'expense'
 const isOptStr = (v: unknown) => v === undefined || isStr(v)
+const isOptBool = (v: unknown) => v === undefined || typeof v === 'boolean'
 const isDeleted = (v: unknown) => v === null || isNum(v)
 
 export const isTransaction = (v: unknown): v is Transaction =>
@@ -51,6 +54,7 @@ export const isTransaction = (v: unknown): v is Transaction =>
   isDeleted(v.deletedAt) &&
   (v.unconfirmed === undefined || typeof v.unconfirmed === 'boolean') &&
   isOptStr(v.accountId) &&
+  isOptStr(v.viaAccountId) &&
   isOptStr(v.createdBy)
 
 export const isCategory = (v: unknown): v is Category =>
@@ -131,7 +135,7 @@ const isCardSettings = (v: unknown) =>
   (v.target === null || isTarget(v.target)) &&
   (v.noticeSource === null || v.noticeSource === 'smbc-vpass-notice')
 
-const KINDS: readonly unknown[] = ['bank', 'card', 'securities', 'emoney']
+const KINDS: readonly unknown[] = ['bank', 'card', 'debit', 'emoney', 'touch', 'cash', 'securities', 'stock', 'other']
 
 export const isAccount = (v: unknown): v is Account =>
   isObj(v) &&
@@ -141,6 +145,11 @@ export const isAccount = (v: unknown): v is Account =>
   (v.format === null || isFormat(v.format)) &&
   (v.lastImportedOn === null || isIsoDate(v.lastImportedOn)) &&
   (v.card === undefined || isCardSettings(v.card)) &&
+  isOptStr(v.linkedAccountId) &&
+  (v.endedOn === undefined || isIsoDate(v.endedOn)) &&
+  isOptBool(v.pinned) &&
+  isOptBool(v.countOnCharge) &&
+  (v.principal === undefined || isYen(v.principal)) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
@@ -151,7 +160,8 @@ export const isBalanceSnapshot = (v: unknown): v is BalanceSnapshot =>
   isIsoDate(v.date) &&
   Number.isSafeInteger(v.amount) &&
   (v.source === 'csv' || v.source === 'manual') &&
-  isNum(v.updatedAt)
+  isNum(v.updatedAt) &&
+  (v.deletedAt === undefined || isDeleted(v.deletedAt))
 
 export const isTransfer = (v: unknown): v is Transfer =>
   isObj(v) &&
@@ -182,12 +192,34 @@ export const isCardBenefit = (v: unknown): v is CardBenefit =>
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
+const GOAL_ICONS: readonly unknown[] = ['car', 'cat', 'trip', 'home']
+
 export const isSavingGoal = (v: unknown): v is SavingGoal =>
   isObj(v) &&
   isStr(v.id) && v.id.length > 0 &&
   isStr(v.name) &&
   isValidAmount(v.targetAmount) &&
   isYen(v.currentAmount) &&
+  (v.monthlyAmount === undefined || isYen(v.monthlyAmount)) &&
+  (v.icon === undefined || GOAL_ICONS.includes(v.icon)) &&
+  isNum(v.updatedAt) &&
+  isDeleted(v.deletedAt)
+
+const isBonus = (v: unknown) =>
+  isObj(v) && isValidAmount(v.amount) &&
+  Array.isArray(v.months) && v.months.length > 0 && new Set(v.months).size === v.months.length && v.months.every((m) => isIntIn(m, 1, 12))
+
+export const isLoan = (v: unknown): v is Loan =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isStr(v.name) &&
+  isYen(v.balance) &&
+  isIsoDate(v.balanceOn) &&
+  isIntIn(v.rateMilli, 0, 20_000) &&
+  isValidAmount(v.monthlyPayment) &&
+  (v.bonus === null || isBonus(v.bonus)) &&
+  isYen(v.extraMonthly) &&
+  isYen(v.lumpSum) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
@@ -231,6 +263,7 @@ export const parseBackup = (json: string): ParseResult => {
       budgets: pick(raw.budgets, isBudget),
       cardBenefits: pick(raw.cardBenefits, isCardBenefit),
       savingGoals: pick(raw.savingGoals, isSavingGoal),
+      loans: pick(raw.loans, isLoan),
     },
     rejected,
   }

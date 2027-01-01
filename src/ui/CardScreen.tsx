@@ -3,7 +3,7 @@ import { cardSubscriptions, DEFAULT_CARD, summarizeCard } from '../domain/cards'
 import { formatMonthDay as monthDay, isIsoDate, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
 import type { Account, CardBenefit, CardSettings } from '../domain/types'
-import { useCardActivity, useCategoryNames, useRecurringRules } from './hooks'
+import { useCategoryNames, useData, useRecurringRules } from './hooks'
 import { Meter } from './Meter'
 import { repo } from './repo'
 import { ScreenHead } from './ScreenHead'
@@ -12,9 +12,9 @@ const fullDate = (d: string) => `${d.slice(0, 4)}年${monthDay(d)}`
 
 export function CardScreen({ account, onBack }: { account: Account; onBack: () => void }) {
   const card = account.card ?? DEFAULT_CARD
-  const { txs, benefits } = useCardActivity()
+  const { txs, benefits, transfers } = useData()
   const [editing, setEditing] = useState(account.card === undefined)
-  const s = summarizeCard(account.id, card, txs, benefits, today())
+  const s = summarizeCard(account.id, card, txs, benefits, today(), transfers)
   const inYear = benefits.filter((b) => b.accountId === account.id && b.date >= s.year.from && b.date <= s.year.to)
   return (
     <section>
@@ -124,7 +124,7 @@ function Subscriptions({ accountId }: { accountId: string }) {
         <h3>このカードの定期払い</h3>
         {list.length > 0 && <strong className="amt">月 {formatYen(list.reduce((sum, r) => sum + r.amount, 0))}</strong>}
       </div>
-      {list.length === 0 && <p className="note">設定画面の定期取引でこのカードを選ぶと表示します。</p>}
+      {list.length === 0 && <p className="note">設定の定期取引でこのカードを選ぶと表示します。</p>}
       <ul className="recent">
         {list.map((r) => (
           <li key={r.id}>
