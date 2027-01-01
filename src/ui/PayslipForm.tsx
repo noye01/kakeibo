@@ -6,7 +6,9 @@ import { guessSection, guessUnit, incomeCandidates, KIND_NAME, mismatches, SECTI
 import type { Payslip, PayslipItem, PayslipKind, PayslipSection } from '../domain/types'
 import { Chips, Form, Select, TextField, yenText } from './fields'
 import { useAccounts, useData } from './hooks'
-import { edit, inherit, newKey, readItem, TOTALS, type Draft, type DraftItem } from './payslipDraft'
+import { canReadPhoto } from '../ocr/client'
+import { applyPhoto, edit, inherit, newKey, readItem, TOTALS, type Draft, type DraftItem } from './payslipDraft'
+import { PhotoSheet } from './PhotoSheet'
 import { repo } from './repo'
 import { ScreenHead } from './ScreenHead'
 import { Sheet } from './Sheet'
@@ -32,6 +34,8 @@ export function PayslipForm({ payslip, onBack, onSaved }: { payslip?: Payslip; o
   }, [draft, touched])
 
   const [editing, setEditing] = useState<DraftItem | 'add' | null>(null)
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [found, setFound] = useState<number | null>(null)
   const [acceptedText, setAccepted] = useState('')
   const [same, setSame] = useState<'overwrite' | 'separate' | null>(null)
   const [income, setIncome] = useState<string | null>(null)
@@ -94,6 +98,17 @@ export function PayslipForm({ payslip, onBack, onSaved }: { payslip?: Payslip; o
           </Select>
         </div>
         {draft.before && !payslip && <p className="m">{formatYearMonth(draft.before.month)}分の項目と額を引き継いでいます。変わったところだけ直してください。</p>}
+
+        {canReadPhoto && (
+          <>
+            <div className="pair-b">
+              <PhotoButton label="撮影して読む" capture onPick={setPhoto} />
+              <PhotoButton label="画像から読む" onPick={setPhoto} />
+            </div>
+            <p className="m">画像はこの端末の中だけで読み、保存も送信もしません。会社が撮影を認めていないときは、手で入れてください。</p>
+            {found !== null && <p role="status" className={found > 0 ? 'up' : 'down'}>{found > 0 ? `${found} 件を入れました。「要確認」の項目と合計を、明細と見比べてください。` : '読み取れませんでした。正面から撮り直すか、手で入れてください。'}</p>}
+          </>
+        )}
 
         {SECTIONS.map(([section, title]) => {
           const rows = draft.items.filter((i) => i.section === section)
@@ -159,6 +174,12 @@ export function PayslipForm({ payslip, onBack, onSaved }: { payslip?: Payslip; o
         )}
         <p className="m">収入に数えるのは差引支給額だけです。氏名、社員番号、会社名、口座番号は入れないでください。</p>
       </Form>
+      {photo && (
+        <PhotoSheet
+          file={photo} onClose={() => setPhoto(null)}
+          onRead={(r) => { const next = applyPhoto(draft, r, payslips); setFound(next.found); if (next.found > 0) change(next.draft) }}
+        />
+      )}
       {editing && (
         <ItemSheet
           item={editing === 'add' ? null : editing} history={payslips} onClose={() => setEditing(null)}
@@ -167,6 +188,15 @@ export function PayslipForm({ payslip, onBack, onSaved }: { payslip?: Payslip; o
         />
       )}
     </section>
+  )
+}
+
+function PhotoButton({ label, capture, onPick }: { label: string; capture?: boolean; onPick: (f: File) => void }) {
+  return (
+    <label className="ghost file">
+      {label}
+      <input type="file" accept="image/*" capture={capture ? 'environment' : undefined} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onPick(f) }} />
+    </label>
   )
 }
 

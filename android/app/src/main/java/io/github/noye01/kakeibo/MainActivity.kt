@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.WindowInsets
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -21,9 +22,12 @@ class MainActivity : Activity(), NativeBridge.Host {
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingSave: String? = null
+    private var pendingPhoto: Uri? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 撮影の途中でアプリが終わると、画像が残っていることがある
+        PhotoFile.discard(this)
         webView = AppWebView(this, this).apply {
             setBackgroundColor(getColor(R.color.background))
             webChromeClient = object : WebChromeClient() {
@@ -32,8 +36,9 @@ class MainActivity : Activity(), NativeBridge.Host {
                 ): Boolean {
                     fileCallback?.onReceiveValue(null)
                     fileCallback = callback
+                    if (params.isCaptureEnabled) return takePhoto()
                     // 保存元のアプリによって JSON の MIME タイプが異なるため、種類では絞り込まない
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(if (params.acceptTypes.contentEquals(arrayOf("image/*"))) "image/*" else "*/*")
                     return launch(intent, REQUEST_OPEN) { fileCallback = null }
                 }
             }
@@ -108,6 +113,19 @@ class MainActivity : Activity(), NativeBridge.Host {
         launch(intent, REQUEST_SAVE) { pendingSave = null }
     }
 
+    /** カメラで撮った画像を、ほかのアプリから見えないアプリ内の一時ファイルで受け取る。写真アプリには残さない */
+    private fun takePhoto(): Boolean {
+        val uri = PhotoFile.create(this)
+        pendingPhoto = uri
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            .putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return launch(intent, REQUEST_PHOTO) {
+            fileCallback = null
+            PhotoFile.discard(this)
+        }
+    }
+
     private inline fun launch(intent: Intent, request: Int, onFailure: () -> Unit): Boolean =
         try {
             @Suppress("DEPRECATION")
@@ -115,7 +133,7 @@ class MainActivity : Activity(), NativeBridge.Host {
             true
         } catch (_: ActivityNotFoundException) {
             onFailure()
-            toast("ファイルを選ぶアプリが見つかりません")
+            toast(if (request == REQUEST_PHOTO) "カメラのアプリが見つかりません" else "ファイルを選ぶアプリが見つかりません")
             false
         }
 
@@ -125,6 +143,14 @@ class MainActivity : Activity(), NativeBridge.Host {
         when (requestCode) {
             REQUEST_OPEN -> {
                 fileCallback?.onReceiveValue(uri?.let { arrayOf(it) })
+                fileCallback = null
+            }
+            REQUEST_PHOTO -> {
+                val photo = pendingPhoto?.takeIf { resultCode == RESULT_OK }
+                pendingPhoto = null
+                // 画像は、画面が読み込んだ後に discardPhoto で消す
+                if (photo == null) PhotoFile.discard(this)
+                fileCallback?.onReceiveValue(photo?.let { arrayOf(it) })
                 fileCallback = null
             }
             REQUEST_SAVE -> {
@@ -144,5 +170,6 @@ class MainActivity : Activity(), NativeBridge.Host {
     private companion object {
         const val REQUEST_OPEN = 1
         const val REQUEST_SAVE = 2
+        const val REQUEST_PHOTO = 3
     }
 }

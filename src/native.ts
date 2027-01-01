@@ -15,6 +15,8 @@ interface NativeBridge {
   pair(requestId: string, origin: string, code: string, label: string): void
   /** 登録済みの家計簿サーバーと同期する。結果は kakeibo:response イベントで返る */
   sync(requestId: string, body: string): void
+  /** 撮影した画像のファイルを、端末から消す */
+  discardPhoto(): void
   /** QR から渡された登録用の URL。なければ空文字。1 回だけ返る */
   takePairingLink(): string
   /** 画面を表示しない同期 (SyncJobService) の完了を知らせる */

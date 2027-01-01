@@ -34,6 +34,17 @@
             </intent-filter>
         </activity>
 
+        <!-- カメラのアプリに、撮った画像の保存先を 1 枚分だけ渡す (PhotoFile.kt) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.photo"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/photo_paths" />
+        </provider>
+
         <service
             android:name=".SyncJobService"
             android:exported="false"

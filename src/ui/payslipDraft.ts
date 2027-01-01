@@ -1,6 +1,7 @@
 import { addMonths, daysInMonth, yearMonthOf } from '../domain/date'
 import { readYen } from '../domain/money'
-import { previousPayslip, readWork, workText } from '../domain/payslip'
+import { guessSection, guessUnit, isDeduction, previousPayslip, readWork, workText } from '../domain/payslip'
+import { moneyText, type PayslipReading } from '../domain/payslipPhoto'
 import type { IsoDate, Payslip, PayslipItem, PayslipKind, PayslipSection } from '../domain/types'
 import { yenText } from './fields'
 
@@ -63,3 +64,59 @@ export const edit = (p: Payslip, list: readonly Payslip[]): Draft => ({
 
 /** 入力を読む。空欄は 0 とする。読めなければ null */
 export const readItem = (i: DraftItem): number | null => (i.text.trim() === '' ? 0 : i.section === 'work' ? readWork(i.text, i.unit!) : readYen(i.text, true))
+
+/** 1 文字までの読み違いを同じ名前とみなす */
+const similar = (a: string, b: string): boolean => {
+  if (a === b) return true
+  if (Math.min(a.length, b.length) < 3 || Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  let j = 0
+  while (j < Math.min(a.length, b.length) - i && a.at(-1 - j) === b.at(-1 - j)) j++
+  return Math.max(a.length, b.length) - i - j <= 1
+}
+const plain = (name: string) => name.normalize('NFKC').replace(/\s/g, '')
+
+/**
+ * 写真から読んだ値を入力欄に入れる。保存はしない。
+ * 勤怠は合計で確かめられないので、必ず「要確認」にする。新しく見つかった項目と写真で見つからなかった項目も、合計と一致するまでは「要確認」にする
+ */
+export const applyPhoto = (draft: Draft, read: PayslipReading, history: readonly Payslip[]): { draft: Draft; found: number } => {
+  const left = [...read.items]
+  const take = (test: (name: string) => boolean) => {
+    const i = left.findIndex((x) => test(x.name))
+    return i < 0 ? undefined : left.splice(i, 1)[0]
+  }
+  const money = (text: string) => { const n = readYen(moneyText(text), true); return n === null ? null : yenText(n) }
+  const exact = draft.items.map((i) => take((n) => n === plain(i.name)))
+  let found = 0
+  const items = draft.items.map((i, k): DraftItem => {
+    const hit = exact[k] ?? take((n) => similar(n, plain(i.name)))
+    const text = hit && (i.section === 'work' ? (readWork(hit.text, i.unit!) === null ? null : hit.text) : money(hit.text))
+    if (!text) return { ...i, unsure: true }
+    found++
+    return { ...i, text, unsure: i.section === 'work' }
+  })
+  const added = left.flatMap(({ name, text }): DraftItem[] => {
+    const section = guessSection(name, history)
+    const unit = section === 'work' ? guessUnit(name) : undefined
+    const value = unit ? (readWork(text, unit) === null ? null : text) : money(text)
+    return value === null ? [] : [{ key: newKey(), section, name, text: value, unsure: true, ...(unit && { unit }) }]
+  })
+  const totals = { ...draft.totals }
+  for (const [k] of TOTALS) {
+    const text = read[k] && money(read[k])
+    if (!text || text.startsWith('-')) continue
+    totals[k] = text
+    found++
+  }
+  // 明細の合計と一致した側は、額を読み違えていないとみなす
+  const all = [...items, ...added]
+  const settled = (key: TotalKey, own: (i: DraftItem) => boolean) => {
+    const rows = all.filter(own)
+    return rows.length > 0 && read[key] !== null && rows.reduce((a, i) => a + (readItem(i) ?? NaN), 0) === readYen(totals[key])
+  }
+  const [pay, deductions] = [settled('gross', (i) => i.section === 'pay'), settled('deductions', (i) => isDeduction(i.section))]
+  const sure = (i: DraftItem) => (i.section === 'pay' ? pay : isDeduction(i.section) && deductions)
+  return { draft: { ...draft, items: all.map((i) => (sure(i) ? { ...i, unsure: false } : i)), totals }, found: found + added.length }
+}

@@ -65,6 +65,8 @@ const parseSync = (b: Record<string, unknown>): SyncRequest => {
   return { serverId, cursor: cursor as number, changes }
 }
 
+const WORKER_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+
 export const createApp = (o: AppOptions) => {
   const host = new URL(o.origin).host
 
@@ -137,6 +139,8 @@ export const createApp = (o: AppOptions) => {
     }
     res.writeHead(200, {
       'Content-Type': asset.type,
+      // Worker には画面の CSP が及ばない。給与明細の画像を読む Worker が、外部と通信できないようにする
+      ...(asset.type.startsWith('text/javascript') && { 'Content-Security-Policy': WORKER_CSP }),
       'Content-Length': body.length,
       'Cache-Control': asset.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     })

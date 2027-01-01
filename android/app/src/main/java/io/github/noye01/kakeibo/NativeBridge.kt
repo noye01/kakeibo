@@ -57,6 +57,9 @@ class NativeBridge(private val webView: AppWebView, private val host: Host) {
     fun sync(requestId: String, body: String) = respond(requestId) { server.sync(body) }
 
     @JavascriptInterface
+    fun discardPhoto() = PhotoFile.discard(context)
+
+    @JavascriptInterface
     fun takePairingLink(): String = synchronized(Companion) { pairingLink.also { pairingLink = "" } }
 
     @JavascriptInterface

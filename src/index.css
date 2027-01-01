@@ -251,6 +251,12 @@ input[type='range']::-moz-range-thumb { width: 44px; height: 30px; border: 0; bo
 .pf .check-me { color: var(--accent); font-weight: 700; }
 .pf .field.n { height: 50px; margin: 0; font-size: 19px; }
 .pf-note { margin: 4px 0 10px; }
+.photo { position: relative; margin: 12px 0 0; touch-action: none; }
+.photo canvas { display: block; width: 100%; border-radius: 12px; }
+.photo svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.photo polygon { fill: rgb(255 200 61 / 0.12); stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.photo button { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%; touch-action: none; cursor: grab; }
+.photo button::before { content: ''; position: absolute; inset: 14px; border-radius: 50%; border: 3px solid var(--accent); background: rgb(0 0 0 / 0.35); }
 .pay-now { margin-top: 10px; }
 .pay-now b { font-size: 16px; }
 .pay-bars { display: grid; grid-template-columns: repeat(6, 1fr); margin-top: 10px; }

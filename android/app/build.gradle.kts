@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.noye01.kakeibo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.4.0"
+        versionCode = 7
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 決済アプリ以外で読み取りを許可するパッケージ。リリース版では常に空にする
         buildConfigField("String", "TEST_NOTICE_PACKAGE", "\"\"")
@@ -44,6 +44,7 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.core:core:1.16.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

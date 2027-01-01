@@ -153,3 +153,52 @@ for (const [width, height] of [[320, 568], [412, 860], [740, 360]] as const)
     await page.waitForTimeout(500)
     await shot('item')
   })
+
+/** 架空の明細を表示した画面を、斜めから撮ったような画像 */
+const photo = async (page: Page): Promise<Buffer> => {
+  const columns = [
+    [['基本給', '250,000'], ['時間外手当', '31,250'], ['通勤手当', '12,480'], ['総支給額', '293,730']],
+    [['健康保険', '14,810'], ['厚生年金', '25,620'], ['所得税', '6,820'], ['持株会', '10,000'], ['控除合計', '57,250']],
+    [['出勤日数', '20.0'], ['残業時間', '18.50'], ['差引支給額', '236,480']],
+  ]
+  await page.setViewportSize({ width: 1400, height: 800 })
+  await page.setContent(`<body style="margin:0;background:#151515;font:22px sans-serif;perspective:2500px"><div style="margin:70px 90px;padding:30px;background:#fff;color:#222;transform:rotateY(9deg) rotateZ(2deg)">
+    <p>社員番号　0012345　氏名　見本 太郎</p><div style="display:flex;gap:50px">${columns.map((c) => `<div style="flex:1">${c.map(([n, v]) => `<p style="display:flex;justify-content:space-between;border-bottom:1px solid #ccc;padding:8px"><span>${n}</span><span>${v}</span></p>`).join('')}</div>`).join('')}</div></div></body>`)
+  return page.screenshot({ scale: 'device' })
+}
+
+test('撮った画像を端末の中だけで読み、確かめてから保存する', async ({ browser }) => {
+  test.setTimeout(90_000)
+  const camera = await browser.newContext({ deviceScaleFactor: 2 })
+  const buffer = await photo(await camera.newPage())
+  await camera.close()
+  const context = await browser.newContext()
+  const { page } = await home.openApp(context, 'たろう')
+  const requests: Array<{ url: string; method: string }> = []
+  context.on('request', (r) => requests.push({ url: r.url(), method: r.method() }))
+  const blocked: string[] = []
+  page.on('console', (m) => { if (m.type() === 'error') blocked.push(m.text()) })
+
+  await openMoney(page, '資産')
+  await page.getByRole('button', { name: /給与明細/ }).click()
+  await page.getByRole('button', { name: '明細を入れる' }).click()
+  await page.getByLabel('画像から読む').setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer })
+  await expect(page.getByRole('button', { name: /左上の角/ })).toBeVisible()
+  if (process.env.SHOT) await page.waitForTimeout(500).then(() => page.screenshot({ path: `${process.env.SHOT}/photo.png` }))
+  await page.getByRole('button', { name: 'この範囲を読む' }).click()
+  await expect(page.getByText(/12 件を入れました/)).toBeVisible({ timeout: 40_000 })
+  await expect(page.getByText('内訳と合計が一致しています')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: /^残業時間/ })).toHaveValue('18.50')
+  await expect(page.getByRole('button', { name: /^残業時間/ })).toContainText('要確認')
+  await expect(page.getByRole('button', { name: /^基本給/ })).not.toContainText('要確認')
+  await expect(page.locator('.payslip-form')).not.toContainText(/見本|0012345/)
+  expect(home.store.db.prepare("SELECT COUNT(*) AS n FROM records WHERE kind IN ('payslips', 'transactions')").get()!.n).toBe(0)
+  await save(page).click()
+  await expect(page.locator('.huge:visible')).toHaveText('¥236,480')
+
+  expect(requests.filter((r) => !r.url.startsWith(home.origin) && !/^(blob|data):/.test(r.url))).toEqual([])
+  // 読み取りの間に送ったのは、同期だけ
+  expect(requests.filter((r) => r.method !== 'GET' && !r.url.endsWith('/api/sync'))).toEqual([])
+  expect(blocked).toEqual([])
+  await context.close()
+})
