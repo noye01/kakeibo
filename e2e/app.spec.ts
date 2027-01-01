@@ -109,12 +109,14 @@ test('Android 版: 決済通知を自動で登録し、カテゴリの修正を�
       pushNotice: (id: string, amount: number) => { pending.push(notice(id, amount)); window.dispatchEvent(new Event('kakeibo:notice')) },
       KakeiboNative: {
         pendingNotices: () => JSON.stringify(pending),
-        ackNotices: (ids: string) => { pending = pending.filter((n) => !(JSON.parse(ids) as string[]).includes(n.id)) },
+        ackNotices: (ids: string) => { Object.assign(window, { acked: ids }); pending = pending.filter((n) => !(JSON.parse(ids) as string[]).includes(n.id)) },
         hasNoticeAccess: () => true,
       },
     })
   })
   await page.goto('./')
+  // 初回起動でも、取り込んだ通知を処理済みにする
+  await expect.poll(() => page.evaluate(() => (window as unknown as { acked?: string }).acked)).toBe('["T1"]')
   await page.getByRole('button', { name: '確認待ち 1 件を確認する' }).click()
   const panel = page.locator('.inbox')
   await expect(panel).toContainText('架空の長い名前の専門店 渋谷スクエア東口店')

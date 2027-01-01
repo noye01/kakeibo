@@ -5,7 +5,7 @@ import { useEffect, useRef, type RefObject } from 'react'
  * backdrop-filter に SVG フィルターを使えるのは Chromium だけなので、ほかはぼかしのまま表示する。
  */
 const CHROMIUM = /Chrome\//.test(navigator.userAgent)
-/** GPU を使えない環境では屈折の計算が重く、エミュレーターは停止する。ぼかしだけにする */
+/** GPU を使えない環境では屈折の描画が重いため、ぼかしだけにする */
 const hasGpu = (): boolean => {
   const gl = document.createElement('canvas').getContext('webgl')
   if (!gl) return false
