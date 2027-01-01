@@ -86,6 +86,8 @@ const problems = (page: Page) =>
 
 for (const [width, height] of [[320, 568], [412, 860], [740, 360]] as const)
   test(`幅 ${width} の各画面で、はみ出しや小さすぎるボタンがない`, async ({ page }) => {
+    // 画面の数だけ読み込み直すため、CI の WebKit では 30 秒に収まらない
+    test.slow()
     await page.setViewportSize({ width, height })
     await seed(page)
     const found: Record<string, string[]> = {}
