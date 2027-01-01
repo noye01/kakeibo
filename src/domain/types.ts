@@ -256,3 +256,36 @@ export interface Loan {
   updatedAt: number
   deletedAt: number | null
 }
+
+/** pay: 支給 / tax: 税と社会保険 / saving: 持株会や財形 / other: そのほかの控除 / work: 勤怠 */
+export type PayslipSection = 'pay' | 'tax' | 'saving' | 'other' | 'work'
+export type PayslipKind = 'salary' | 'bonus'
+
+export interface PayslipItem {
+  section: PayslipSection
+  /** 明細に書かれた名前のまま */
+  name: string
+  /** 支給と控除は円 (調整で負になることがある)。勤怠は unit に従う */
+  value: number
+  /** 勤怠だけに付く。time は分、day は日数 */
+  unit?: 'time' | 'day'
+}
+
+/** 給与明細の内訳。本人の端末と自宅の PC だけで扱う。氏名、社員番号、会社名、口座番号は持たない */
+export interface Payslip {
+  id: string
+  /** 持ち主。端末を登録するまでの記録には付かない */
+  member?: string
+  payDate: IsoDate
+  /** 対象月 */
+  month: YearMonth
+  kind: PayslipKind
+  items: PayslipItem[]
+  gross: number
+  deductions: number
+  net: number
+  /** 収入として数える取引。差引支給額が 0 のときは null */
+  transactionId: string | null
+  updatedAt: number
+  deletedAt: number | null
+}

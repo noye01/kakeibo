@@ -40,8 +40,8 @@ export const household = () => {
 }
 
 /** 端末のデータベースに直接入れて、開き直す */
-export const seed = async (page: Page, data: Record<string, object[]> = household()): Promise<void> => {
-  await page.goto('./')
+export const seed = async (page: Page, data: Record<string, object[]> = household(), url = './'): Promise<void> => {
+  await page.goto(url)
   await page.locator('.nav').waitFor()
   await page.evaluate(
     (stores) =>
@@ -74,3 +74,35 @@ export const record = async (page: Page, amount: number | string, memo = ''): Pr
   await page.getByRole('button', { name: '記録する' }).click()
 }
 export const noOverflow = (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+
+/** はみ出し、金額の折り返し、小さすぎるボタン、名前のない操作を探す */
+export const problems = (page: Page) =>
+  page.evaluate(() => {
+    const out: string[] = []
+    const name = (e: Element) => `${e.tagName}.${e.getAttribute('class') ?? ''} ${e.textContent!.trim().slice(0, 20)}`
+    const root = document.querySelector('.sheet') ?? document.body
+    const visible = (e: Element) => e.getClientRects().length > 0 && !e.closest('.sr-only, [inert]')
+    if (document.documentElement.scrollWidth > window.innerWidth) out.push('横にはみ出す')
+    for (const e of root.querySelectorAll('*')) {
+      if (!visible(e) || e.closest('.car, .pay, .quick, svg, .pill, .glass, .w')) continue
+      if (e.getBoundingClientRect().right > window.innerWidth + 1) out.push(`はみ出し: ${name(e)}`)
+    }
+    for (const e of root.querySelectorAll('.n')) {
+      if (visible(e) && e.children.length === 0 && e.tagName !== 'INPUT' && e.getClientRects().length === 1 && (e as HTMLElement).offsetHeight > parseFloat(getComputedStyle(e).fontSize) * 2.1) out.push(`折り返し: ${name(e)}`)
+      if (visible(e) && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline') out.push(`切れる: ${name(e)}`)
+    }
+    for (const e of root.querySelectorAll('button, a, summary, select, input:not([type=file]), label.file, label.file-button')) {
+      if (!visible(e)) continue
+      const r = e.getBoundingClientRect()
+      if (r.width < 47.5 || r.height < 47.5) {
+        if (!e.closest('.week, .six, .pay-bars')) out.push(`小さい ${Math.round(r.width)}x${Math.round(r.height)}: ${name(e)}`)
+      }
+      const label = e.getAttribute('aria-label') || e.textContent!.trim() || (e as HTMLInputElement).labels?.[0]?.textContent || e.getAttribute('placeholder')
+      if (!label) out.push(`名前なし: ${name(e)}`)
+    }
+    // 一番下まで送ったとき、下のバーに隠れない
+    window.scrollTo(0, 1e6)
+    const last = [...document.querySelectorAll('main > section:not([hidden])')].at(-1)!.getBoundingClientRect()
+    if (!document.querySelector('.sheet') && last.bottom > document.querySelector('.nav')!.getBoundingClientRect().top) out.push('下端がバーに隠れる')
+    return [...new Set(out)]
+  })

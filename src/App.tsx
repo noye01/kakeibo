@@ -12,6 +12,7 @@ import { MethodSheet } from './ui/MethodSheet'
 import { MoneyScreen, type MoneyTab } from './ui/MoneyScreen'
 import { NavBar } from './ui/NavBar'
 import { PairCard } from './ui/PairCard'
+import { PayslipScreen } from './ui/PayslipScreen'
 import { PushPrompt } from './ui/PushRow'
 import { RecordScreen } from './ui/RecordScreen'
 import { ReportScreen } from './ui/ReportScreen'
@@ -25,6 +26,7 @@ import { TxSheet } from './ui/TxSheet'
 /** home と money は下のバーから、ほかはその中から開く */
 type Screen =
   | { id: 'home' | 'money' | 'record' | 'history' | 'settings' | 'inbox' }
+  | { id: 'payslip'; start: 'list' | 'new' }
   | { id: 'report'; month: string }
   | { id: 'card'; accountId: string }
 
@@ -85,8 +87,9 @@ function Screens() {
           onOpenMethod={(a) => setMethod(a.id)}
           onEdit={setEditing}
         />
-        <MoneyScreen visible={screen.id === 'money'} tab={moneyTab} onTab={setMoneyTab} onOpenMethod={(a: Account) => setMethod(a.id)} />
-        {screen.id === 'record' && <RecordScreen onDone={home} />}
+        <MoneyScreen visible={screen.id === 'money'} tab={moneyTab} onTab={setMoneyTab} onOpenPayslips={() => open({ id: 'payslip', start: 'list' })} onOpenMethod={(a: Account) => setMethod(a.id)} />
+        {screen.id === 'record' && <RecordScreen onDone={home} onPayslip={() => open({ id: 'payslip', start: 'new' })} />}
+        {screen.id === 'payslip' && <PayslipScreen start={screen.start} onBack={back} />}
         {screen.id === 'history' && <HistoryScreen onBack={back} onEdit={setEditing} />}
         {screen.id === 'report' && <ReportScreen initial={screen.month} onBack={back} />}
         {screen.id === 'settings' && <SettingsScreen onBack={back} />}

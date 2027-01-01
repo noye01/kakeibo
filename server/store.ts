@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { mergeRecord, type SyncChange, type SyncKind, type SyncRequest, type SyncResponse } from '../src/domain/sync'
+import { isPrivateKind, mergeRecord, type SyncChange, type SyncKind, type SyncRequest, type SyncResponse } from '../src/domain/sync'
+import type { Payslip } from '../src/domain/types'
 import { isSyncChange } from './kinds'
 
 export interface Device {
@@ -175,6 +176,8 @@ export class Store {
       /** 端末の変更が採用されず、サーバー側の内容を返す必要があるもの */
       const authoritative = new Map<string, SyncChange>()
       let accepted = false
+      /** 本人のほかの端末にだけ知らせる変更 */
+      let acceptedPrivate = false
       for (const c of req.changes as unknown[]) {
         if (!isSyncChange(c)) {
           const x = c as { kind?: unknown; record?: { id?: unknown } } | null
@@ -183,10 +186,16 @@ export class Store {
         }
         const row = get.get(c.kind, c.record.id) as Row | undefined
         const current = row ? (JSON.parse(row.json as string) as typeof c.record) : undefined
+        // ほかの人の記録は、書き込みも、内容を返すこともしない
+        if (isPrivateKind(c.kind) && [c.record, current ?? c.record].some((r) => (r as Payslip).member !== device.member)) {
+          rejected.push({ kind: c.kind, id: c.record.id })
+          continue
+        }
         const merged = mergeRecord(c.kind, current, c.record)
         if (merged !== current) {
           put.run(c.kind, c.record.id, ++seq, JSON.stringify(merged))
-          accepted = true
+          if (isPrivateKind(c.kind)) acceptedPrivate = true
+          else accepted = true
         }
         if (merged !== c.record) authoritative.set(`${c.kind}/${c.record.id}`, { kind: c.kind, record: merged } as SyncChange)
       }
@@ -196,8 +205,12 @@ export class Store {
         .all(since, PAGE_SIZE + 1) as Array<{ kind: SyncKind; id: string; seq: number; json: string }>
       const more = rows.length > PAGE_SIZE
       const page = rows.slice(0, PAGE_SIZE)
-      for (const r of page) authoritative.delete(`${r.kind}/${r.id}`)
+      // カーソルは、返さなかった記録の分も進める
       const cursor = page.at(-1)?.seq ?? since
+      const visible = page
+        .map((r) => ({ kind: r.kind, record: JSON.parse(r.json) }) as SyncChange)
+        .filter((c) => !isPrivateKind(c.kind) || (c.record as Payslip).member === device.member)
+      for (const c of visible) authoritative.delete(`${c.kind}/${c.record.id}`)
 
       const now = this.clock()
       this.db.prepare('UPDATE devices SET cursor = ? WHERE id = ?').run(cursor, device.id)
@@ -209,15 +222,16 @@ export class Store {
         this.db
           .prepare('UPDATE devices SET notify_at = ?, notify_attempts = 0 WHERE id <> ? AND notify_at IS NULL')
           .run(now + CHANGE_SETTLE_MS, device.id)
+      else if (acceptedPrivate)
+        this.db
+          .prepare('UPDATE devices SET notify_at = ?, notify_attempts = 0 WHERE id <> ? AND member = ? AND notify_at IS NULL')
+          .run(now + CHANGE_SETTLE_MS, device.id, device.member)
 
       return {
         serverId,
         reset,
         cursor,
-        changes: [
-          ...page.map((r) => ({ kind: r.kind, record: JSON.parse(r.json) }) as SyncChange),
-          ...authoritative.values(),
-        ],
+        changes: [...visible, ...authoritative.values()],
         more,
         rejected,
         member: device.member,

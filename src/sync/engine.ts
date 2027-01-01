@@ -1,6 +1,7 @@
 import type { KakeiboDB, SyncState } from '../db/db'
 import { isRecurringId } from '../domain/recurring'
 import {
+  isPrivateKind,
   mergeRecord,
   SYNC_KINDS,
   type SyncChange,
@@ -9,6 +10,7 @@ import {
   type SyncRequest,
   type SyncResponse,
 } from '../domain/sync'
+import type { Payslip } from '../domain/types'
 
 /** 家計簿サーバーへ JSON を送る。到達できない場合は例外を投げる */
 export type Send = (path: string, body: unknown) => Promise<{ status: number; body: unknown }>
@@ -45,18 +47,22 @@ const enqueueAll = async (db: KakeiboDB, member: string) => {
   await db.transactions
     .filter((t) => t.createdBy === undefined && !isRecurringId(t.id))
     .modify({ createdBy: member })
+  await db.payslips.filter((p) => p.member === undefined).modify({ member })
   for (const kind of SYNC_KINDS)
     await db.outbox.bulkPut((await db.table(kind).toCollection().primaryKeys()).map((id) => ({ kind, id: id as string })))
 }
 
 const keyOf = (kind: string, id: string) => `${kind}/${id}`
 
-const readBatch = async (db: KakeiboDB, rejected: ReadonlySet<string>): Promise<SyncChange[]> => {
+const readBatch = async (db: KakeiboDB, member: string, rejected: ReadonlySet<string>): Promise<SyncChange[]> => {
   const entries = await db.outbox.filter((e) => !rejected.has(keyOf(e.kind, e.id))).limit(BATCH).toArray()
   const records = await Promise.all(entries.map((e) => db.table<AnyRecord>(e.kind).get(e.id)))
-  // 記録がない項目を残すと、送信がいつまでも終わらない
-  await db.outbox.bulkDelete(entries.filter((_, i) => !records[i]).map((e) => [e.kind, e.id]))
-  return entries.flatMap((e, i) => (records[i] ? [{ kind: e.kind, record: records[i] } as SyncChange] : []))
+  // 利用者名を変えて登録し直した端末に残る、前の人の給与明細は送らない
+  const foreign = (i: number) => isPrivateKind(entries[i].kind) && (records[i] as Payslip).member !== member
+  const send = entries.map((_, i) => records[i] !== undefined && !foreign(i))
+  // 送らない項目を残すと、送信がいつまでも終わらない
+  await db.outbox.bulkDelete(entries.filter((_, i) => !send[i]).map((e) => [e.kind, e.id]))
+  return entries.flatMap((e, i) => (send[i] ? [{ kind: e.kind, record: records[i] } as SyncChange] : []))
 }
 
 /** 送信後に編集されていないものだけを、送信済みにする。サーバーが受け付けなかったものは未送信のまま残す */
@@ -82,7 +88,8 @@ export const registerMember = async (db: KakeiboDB, member: string): Promise<voi
   await db.transaction('rw', db.meta, async () => {
     const prev = await db.meta.get('sync')
     const base: SyncState = prev ?? { key: 'sync', serverId: null, cursor: 0, member, lastSyncAt: null, revoked: false }
-    await db.meta.put({ ...base, member, revoked: false })
+    // 別の人の端末になったら、その人だけに届く記録を最初から受け取る
+    await db.meta.put({ ...base, member, revoked: false, ...(base.member !== member && { cursor: 0 }) })
   })
 }
 
@@ -95,7 +102,7 @@ export const syncAll = async (db: KakeiboDB, send: Send, clock: () => number = D
     if (!state) return
     if (state.serverId === null) await db.transaction('rw', tablesOf(db), () => enqueueAll(db, state.member))
 
-    const changes = await db.transaction('rw', tablesOf(db), () => readBatch(db, rejected))
+    const changes = await db.transaction('rw', tablesOf(db), () => readBatch(db, state.member, rejected))
     const request: SyncRequest = { serverId: state.serverId, cursor: state.cursor, changes }
     let res: Awaited<ReturnType<Send>>
     try {

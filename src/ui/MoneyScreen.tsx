@@ -4,6 +4,7 @@ import { addMonths, daysUntil, formatMonthDay, formatYearMonth, isIsoDate, today
 import { balanceNow, formatSpan, payoff, planLoan, readRate } from '../domain/loans'
 import { formatAmount, formatSignedYen, formatYen, readYen } from '../domain/money'
 import type { Account, AccountKind, GoalIcon, Loan, SavingGoal } from '../domain/types'
+import { sharing } from '../sync/client'
 import { CsvImport } from './CsvImport'
 import { Chips, Form, NumberField, Slider, TextField, yenText } from './fields'
 import { useAccounts, useData, useRecentTransfers } from './hooks'
@@ -24,10 +25,11 @@ interface Props {
   tab: MoneyTab
   onTab: (t: MoneyTab) => void
   onOpenMethod: (a: Account) => void
+  onOpenPayslips: () => void
 }
 
 /** 見出しと切り替えは置いたままにし、中身だけを入れ替える */
-export function MoneyScreen({ visible, tab, onTab, onOpenMethod }: Props) {
+export function MoneyScreen({ visible, tab, onTab, onOpenMethod, onOpenPayslips }: Props) {
   const [adding, setAdding] = useState(false)
   const add = () => setAdding(true)
   const done = () => setAdding(false)
@@ -35,7 +37,7 @@ export function MoneyScreen({ visible, tab, onTab, onOpenMethod }: Props) {
     <section hidden={!visible}>
       <div className="hd top"><h2>お金</h2><button type="button" className="txt" aria-label={ADD_LABEL[tab]} onClick={add}>追加</button></div>
       <Segmented wide label="お金の種類" value={tab} options={TABS} onChange={onTab} />
-      <div hidden={tab !== 'asset'}><Assets onAdd={add} onOpenLoans={() => onTab('loan')} /></div>
+      <div hidden={tab !== 'asset'}><Assets onAdd={add} onOpenLoans={() => onTab('loan')} />{sharing && <PayslipRow onOpen={onOpenPayslips} />}</div>
       <div hidden={tab !== 'card'}><Cards onAdd={add} onOpenMethod={onOpenMethod} /></div>
       <div hidden={tab !== 'goal'}><Goals onAdd={add} /></div>
       <div hidden={tab !== 'loan'}><Loans onAdd={add} /></div>
@@ -50,6 +52,20 @@ export function MoneyScreen({ visible, tab, onTab, onOpenMethod }: Props) {
 const Empty = ({ text, action, onClick }: { text: string; action: string; onClick: () => void }) => (
   <div className="tile empty-tile"><b>{text}</b><button type="button" className="go" onClick={onClick}>{action}</button></div>
 )
+
+/** この端末の利用者の、直近の給与明細 */
+function PayslipRow({ onOpen }: { onOpen: () => void }) {
+  const p = useData().payslips[0]
+  return (
+    <div className="tile list">
+      <button type="button" className="item" onClick={onOpen}>
+        <Badge name="pay" color="#4fc272" />
+        <span><b>給与明細</b><small>{p ? `${formatYearMonth(p.month)}分の手取り` : '内訳と残業時間を残す'}</small></span>
+        {p && <span className="r"><b className="n">{formatYen(p.net)}</b></span>}
+      </button>
+    </div>
+  )
+}
 
 /* ---- 資産 ---- */
 

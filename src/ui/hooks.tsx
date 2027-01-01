@@ -3,9 +3,11 @@ import { createContext, useContext, useEffect, useMemo, useState, useSyncExterna
 import { db, type SyncState } from '../db/db'
 import { accountBalance, type AccountBalance } from '../domain/accounts'
 import { addDays, currentYearMonth, today } from '../domain/date'
+import { newestFirst } from '../domain/payslip'
 import type {
-  Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, IsoDate, Loan, RecurringRule, SavingGoal, Transaction, Transfer, TxType,
+  Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, IsoDate, Loan, Payslip, RecurringRule, SavingGoal, Transaction, Transfer, TxType,
 } from '../domain/types'
+import { repo } from './repo'
 import { syncStatus, type SyncStatus } from '../sync/client'
 
 /** 画面が使うデータ。まとめて読み込み、画面を切り替えたときに空の状態を挟まない */
@@ -23,6 +25,8 @@ interface Data {
   goals: SavingGoal[]
   loans: Loan[]
   rules: RecurringRule[]
+  /** この端末の利用者の分だけ。新しい順 */
+  payslips: Payslip[]
   /** 口座 ID → 残高。残高の記録がない口座は含まない */
   balances: Map<string, AccountBalance>
   inbox: Inbox
@@ -80,6 +84,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const goals = useLiveQuery(async () => (await alive(db.savingGoals.toArray())).sort(byId))
   const loans = useLiveQuery(async () => (await alive(db.loans.toArray())).sort(byId))
   const rules = useLiveQuery(() => alive(db.recurringRules.toArray()))
+  const payslips = useLiveQuery(async () => (await alive(repo.ownPayslips())).sort(newestFirst))
   const inbox = useLiveQuery(readInbox)
   const balances = useMemo(
     () =>
@@ -90,10 +95,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   )
   const data = useMemo(
     () =>
-      categories && txs && accounts && snapshots && transfers && benefits && budgets && goals && loans && rules && inbox
-        ? { today: date, categories, txs, accounts, snapshots, transfers, benefits, budgets, goals, loans, rules, balances, inbox }
+      categories && txs && accounts && snapshots && transfers && benefits && budgets && goals && loans && rules && payslips && inbox
+        ? { today: date, categories, txs, accounts, snapshots, transfers, benefits, budgets, goals, loans, rules, payslips, balances, inbox }
         : null,
-    [date, categories, txs, accounts, snapshots, transfers, benefits, budgets, goals, loans, rules, balances, inbox],
+    [date, categories, txs, accounts, snapshots, transfers, benefits, budgets, goals, loans, rules, payslips, balances, inbox],
   )
   return data && <DataContext value={data}>{children}</DataContext>
 }

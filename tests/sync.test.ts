@@ -240,3 +240,105 @@ describe('口座・予算・カードの同期', () => {
     expect(await all(b)).toEqual(await all(a))
   })
 })
+
+describe('給与明細の同期', () => {
+  const slip = (payDate: string) => ({
+    payDate, month: '2026-12', kind: 'salary' as const, gross: 300_000, deductions: 80_000, net: 220_000,
+    items: [{ section: 'pay' as const, name: '架空手当', value: 300_000 }, { section: 'tax' as const, name: '架空保険', value: 80_000 }],
+  })
+  const fresh = { link: null, accountId: null }
+  /** この端末が、これまでに受け取った応答のすべて */
+  const spy = (p: Phone) => {
+    const seen: string[] = []
+    const send: Send = async (path, body) => {
+      const res = await p.send(path, body)
+      seen.push(JSON.stringify(res))
+      return res
+    }
+    return { seen, sync: () => syncAll(p.db, send, clock) }
+  }
+
+  it('配偶者には収入だけが届き、内訳、項目の名前、明細の存在は届かない', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    const wife = spy(b)
+    await a.repo.savePayslip(slip('2027-01-25'), fresh)
+    await a.sync()
+    await wife.sync()
+    const [p] = await a.db.payslips.toArray()
+    await a.repo.deletePayslip(p!.id, false)
+    await a.sync()
+    await wife.sync()
+    expect((await b.db.transactions.toArray()).map((t) => t.amount)).toEqual([220_000])
+    expect(await b.db.payslips.count()).toBe(0)
+    const all = wife.seen.join()
+    expect(all).toContain('220000')
+    for (const word of ['payslips', '架空手当', '架空保険', '300000', '80000', p!.id]) expect(all).not.toContain(word)
+    expect(await a.db.outbox.count()).toBe(0)
+  })
+
+  it('本人の 2 台目には届き、登録前に入れた明細にも持ち主が付く', async () => {
+    const a = await addPhone('A')
+    await a.db.meta.clear()
+    await a.repo.savePayslip(slip('2027-01-25'), fresh)
+    await registerMember(a.db, 'A')
+    await a.sync()
+    const a2 = await addPhone('A')
+    await a2.sync()
+    expect(await a2.db.payslips.toArray()).toEqual(await a.db.payslips.toArray())
+    expect((await a2.db.payslips.toArray())[0]!.member).toBe('A')
+  })
+
+  it('配偶者の明細の ID を知っていても、読むことも書き換えることもできない', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.repo.savePayslip(slip('2027-01-25'), fresh)
+    await a.sync()
+    const mine = (await a.db.payslips.toArray())[0]!
+    await b.sync()
+    for (const member of ['B', 'A', undefined]) {
+      const record = { ...mine, member, items: [], updatedAt: 9_999_999 }
+      const res = await b.send('/api/sync', { serverId: store.getMeta('serverId'), cursor: 0, changes: [{ kind: 'payslips', record }] })
+      expect(JSON.stringify(res)).not.toContain('架空手当')
+      expect((res.body as { rejected: unknown[] }).rejected).toHaveLength(1)
+    }
+    const row = store.db.prepare("SELECT json FROM records WHERE kind = 'payslips'").get()!
+    expect(JSON.parse(row.json as string)).toEqual(mine)
+  })
+
+  it('配偶者の明細だけで 1 回の上限を超えても、後の記録まで受け取れる', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await a.db.payslips.bulkAdd(Array.from({ length: 2500 }, (_, i) => ({ ...slip('2027-01-25'), id: `p${i}`, member: 'A', transactionId: null, updatedAt: 1, deletedAt: null })))
+    await a.sync()
+    await a.repo.addTransaction(input)
+    await a.sync()
+    await b.sync()
+    expect([await b.db.transactions.count(), await b.db.payslips.count()]).toEqual([1, 0])
+  })
+
+  it('内訳だけの変更は、本人のほかの端末にだけ知らせる', async () => {
+    const [a] = [await addPhone('A'), await addPhone('A'), await addPhone('B')]
+    await a.sync()
+    store.db.exec('UPDATE devices SET notify_at = NULL')
+    const before = a.db.payslips
+    await before.add({ ...slip('2027-01-25'), id: 'p', member: 'A', transactionId: null, updatedAt: 1, deletedAt: null })
+    await a.sync()
+    expect(store.listDevices().map((d) => [d.member, d.notifyAt !== null])).toEqual([['A', false], ['A', true], ['B', false]])
+  })
+
+  it('端末を別の人が登録し直すと、前の人の明細は送らず、新しい人の明細を受け取る', async () => {
+    const a = await addPhone('A')
+    const b = await addPhone('B')
+    await b.repo.savePayslip(slip('2026-12-25'), fresh)
+    await b.sync()
+    await a.sync()
+    await a.repo.savePayslip(slip('2027-01-25'), fresh)
+    const { token } = store.addDevice('B', 'B')
+    await registerMember(a.db, 'B')
+    await syncAll(a.db, async (_p, body) => ({ status: 200, body: JSON.parse(JSON.stringify(store.sync(store.findDeviceByToken(token)!, body as SyncRequest))) }), clock)
+    expect((await a.repo.ownPayslips()).map((p) => p.payDate)).toEqual(['2026-12-25'])
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM records WHERE kind = 'payslips'").get()!.n).toBe(1)
+    expect(await a.db.outbox.count()).toBe(0)
+  })
+})

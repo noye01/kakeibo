@@ -4,7 +4,8 @@ import { settle } from '../domain/accounts'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
 import { budgetFor } from '../domain/budget'
 import { addDays, addMonths } from '../domain/date'
-import { generateRecurring, isRecurringId } from '../domain/recurring'
+import { KIND_NAME, SALARY_CATEGORY } from '../domain/payslip'
+import { generateRecurring, isRecurringId, recurringId } from '../domain/recurring'
 import { maxMonth, mergeRecord, SYNC_KINDS, type SyncKind } from '../domain/sync'
 import {
   balanceId,
@@ -34,6 +35,7 @@ import type {
   IsoDate,
   Loan,
   MerchantRule,
+  Payslip,
   RecurringRule,
   SavingGoal,
   StatementFormat,
@@ -88,11 +90,18 @@ export type AccountInput = { id?: string; kind: AccountKind; name: string } & Pa
   Pick<Account, 'linkedAccountId' | 'pinned' | 'countOnCharge' | 'principal' | 'endedOn'>
 >
 
+export type PayslipInput = Omit<Payslip, 'id' | 'member' | 'transactionId' | 'updatedAt' | 'deletedAt'> & { id?: string }
+
+/** 明細の収入。link は、登録済みか、これから定期取引で登録される取引の ID。なければ accountId を入金先にして新しく登録する */
+export interface PayslipIncome {
+  link: string | null
+  accountId: string | null
+}
+
 /** 取り消しに渡す、1 回の操作の記録 */
 export type Undo = JournalEntry[]
 
 const FALLBACK_INCOME = 'cat-other-in'
-const SALARY_CATEGORY = 'cat-salary'
 
 const groupByAmount = <T extends { amount: number | null }>(records: readonly T[]): Map<number, T[]> => {
   const map = new Map<number, T[]>()
@@ -209,6 +218,33 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
   /** 手入力の振替。どの口座の CSV にも属さないので、あとで取り込んだ明細と照合される */
   const addManualTransfer = async (fromAccountId: string | null, toAccountId: string, date: IsoDate, amount: number, memo: string) => {
     await db.transfers.add({ id: uuidv7(), date, amount, fromAccountId, toAccountId, sourceAccountId: 'manual', memo, updatedAt: clock(), deletedAt: null })
+  }
+
+  /** 持ち主が、この端末の利用者である給与明細 */
+  const ownPayslips = async (): Promise<Payslip[]> => {
+    const member = (await db.meta.get('sync'))?.member
+    const all = await db.payslips.toArray()
+    return member === undefined ? all : all.filter((p) => p.member === member || p.member === undefined)
+  }
+
+  /** 明細の差引支給額を、収入 1 件として登録するか、登録済みの収入と結び付ける */
+  const payslipIncome = async (p: PayslipInput, { link, accountId }: PayslipIncome): Promise<string> => {
+    const now = clock()
+    const t = link ? await db.transactions.get(link) : undefined
+    if (t) {
+      if (t.amount !== p.net || t.deletedAt !== null) await db.transactions.update(t.id, { amount: p.net, deletedAt: null, updatedAt: after(t.updatedAt) })
+      return t.id
+    }
+    const rule = link ? (await db.recurringRules.toArray()).find((r) => link.startsWith(recurringId(r.id, ''))) : undefined
+    const account = rule?.accountId ?? accountId
+    const id = link ?? uuidv7()
+    // 配偶者にも届く記録なので、明細があることは書かない
+    await db.transactions.add({
+      id, date: p.payDate, type: 'income', amount: p.net, createdAt: now, updatedAt: now, deletedAt: null,
+      categoryId: rule?.categoryId ?? (await usableCategory(SALARY_CATEGORY, 'income')), memo: rule?.memo ?? KIND_NAME[p.kind],
+      ...(!rule && (await createdBy())), ...(account && settle(account, await db.accounts.toArray())),
+    })
+    return id
   }
 
   const loadContext = async (): Promise<MatchContext> => {
@@ -612,6 +648,41 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       await db.loans.update(id, { deletedAt: now, updatedAt: now })
     },
 
+    ownPayslips,
+
+    /** 給与明細を保存する。収入に数えるのは差引支給額だけ。結び付いた収入が残っていれば income は使わない */
+    async savePayslip({ id = uuidv7(), ...input }: PayslipInput, income: PayslipIncome): Promise<string> {
+      return db.transaction('rw', [db.payslips, db.transactions, db.categories, db.accounts, db.recurringRules, db.inboxItems, db.meta], async () => {
+        const prev = await db.payslips.get(id)
+        const linked = prev?.transactionId ? await db.transactions.get(prev.transactionId) : undefined
+        let transactionId: string | null = null
+        if (linked?.deletedAt === null) {
+          transactionId = linked.id
+          // 銀行の明細で確かめた額や、履歴で直した額は変えない
+          const fromBank = (await db.inboxItems.where('transactionId').equals(linked.id).count()) > 0
+          const amount = input.net > 0 && linked.amount === prev!.net && !fromBank ? input.net : linked.amount
+          const date = linked.date === prev!.payDate && !fromBank ? input.payDate : linked.date
+          if (amount !== linked.amount || date !== linked.date) await db.transactions.update(linked.id, { amount, date, updatedAt: after(linked.updatedAt) })
+        } else if (input.net > 0) transactionId = await payslipIncome(input, income)
+        const member = prev?.member ?? (await db.meta.get('sync'))?.member
+        await db.payslips.put({ ...input, id, ...(member !== undefined && { member }), transactionId, updatedAt: after(prev?.updatedAt), deletedAt: null })
+        return id
+      })
+    },
+
+    async deletePayslip(id: string, withIncome: boolean): Promise<void> {
+      await db.transaction('rw', db.payslips, db.transactions, async () => {
+        const p = await db.payslips.get(id)
+        if (!p) return
+        const now = after(p.updatedAt)
+        await db.payslips.update(id, { deletedAt: now, updatedAt: now })
+        const t = withIncome && p.transactionId ? await db.transactions.get(p.transactionId) : undefined
+        if (t?.deletedAt !== null) return
+        const at = after(t.updatedAt)
+        await db.transactions.update(t.id, { deletedAt: at, updatedAt: at })
+      })
+    },
+
     /** 操作を 1 つのトランザクションで実行し、取り消しに使う記録を返す */
     async undoable(run: () => Promise<unknown>): Promise<Undo> {
       return db.transaction('rw', [...SYNC_KINDS.map((k) => db.table(k)), db.outbox, db.meta], async () => {
@@ -782,7 +853,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     },
 
     async exportBackup(): Promise<Backup> {
-      const [transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals, loans] = await Promise.all([
+      const [transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals, loans, payslips] = await Promise.all([
         db.transactions.toArray(),
         db.categories.toArray(),
         db.recurringRules.toArray(),
@@ -795,15 +866,16 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         db.cardBenefits.toArray(),
         db.savingGoals.toArray(),
         db.loans.toArray(),
+        ownPayslips(),
       ])
       return buildBackup(
-        { transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals, loans },
+        { transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals, loans, payslips },
         clock(),
       )
     },
 
     async importBackup(b: Backup): Promise<ImportSummary> {
-      const tables = [...allTables, db.recurringRules, db.budgets, db.cardBenefits, db.savingGoals, db.loans]
+      const tables = [...allTables, db.recurringRules, db.budgets, db.cardBenefits, db.savingGoals, db.loans, db.payslips]
       return db.transaction('rw', tables, async () => {
         const apply = async <T extends { id: string; updatedAt: number }>(
           kind: SyncKind,
@@ -823,6 +895,9 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         await apply<CardBenefit>('cardBenefits', db.cardBenefits, b.cardBenefits)
         await apply<SavingGoal>('savingGoals', db.savingGoals, b.savingGoals)
         await apply<Loan>('loans', db.loans, b.loans)
+        // ほかの人が書き出したファイルからは、給与明細を取り込まない
+        const member = (await db.meta.get('sync'))?.member
+        await apply<Payslip>('payslips', db.payslips, member === undefined ? b.payslips : b.payslips.filter((p) => (p.member ?? member) === member).map((p) => ({ ...p, member })))
         const by = await createdBy()
         return {
           transactions: await apply<Transaction>(

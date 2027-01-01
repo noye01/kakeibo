@@ -84,7 +84,8 @@ export function Slider({ label, value, max, step, onChange }: SliderProps) {
 }
 
 interface FormProps {
-  title: string
+  /** 画面の見出しで足りるときは省く */
+  title?: string
   /** 保存できない理由。保存できるときは null */
   error: string | null
   action: string
@@ -110,7 +111,7 @@ export function Form({ title, error, action, onSave, children, more }: FormProps
         onSave()
       }}
     >
-      <h2>{title}</h2>
+      {title && <h2>{title}</h2>}
       {children}
       <p className={touched ? 'err' : 'err quiet'} role="status">{error}</p>
       <button type="submit" className="go" disabled={error !== null}>{action}</button>

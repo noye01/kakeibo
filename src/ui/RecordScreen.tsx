@@ -4,6 +4,7 @@ import { addDays, daysUntil, formatDay, isIsoDate } from '../domain/date'
 import { formatYen } from '../domain/money'
 import { frequentInputs } from '../domain/suggest'
 import type { TxType } from '../domain/types'
+import { sharing } from '../sync/client'
 import { Form } from './fields'
 import { useAccounts, useAllCategories, useCategories, useData, useRecentTransactions, useVisibleCategories } from './hooks'
 import { categoryLook, Icon } from './icons'
@@ -19,7 +20,7 @@ const MAX_FREQUENT = 4
 const NO_METHOD = ''
 
 /** 金額、費目、支払い方法を選んで記録する。途中でやめたら何も残さない */
-export function RecordScreen({ onDone }: { onDone: () => void }) {
+export function RecordScreen({ onDone, onPayslip }: { onDone: () => void; onPayslip: () => void }) {
   const { today } = useData()
   const [type, setType] = useState<TxType>('expense')
   const [digits, setDigits] = useState('')
@@ -90,6 +91,7 @@ export function RecordScreen({ onDone }: { onDone: () => void }) {
           setDigits(String(f.amount).slice(0, MAX_DIGITS))
         }}
       />
+      {sharing && type === 'income' && <button type="button" className="ghost" onClick={onPayslip}>給与明細を入れる</button>}
       <div className="cats" role="group" aria-label="費目">
         {categories.map((c) => {
           const look = categoryLook(c.id, all)

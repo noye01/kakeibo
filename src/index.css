@@ -242,6 +242,27 @@ input[type='range']::-moz-range-thumb { width: 44px; height: 30px; border: 0; bo
 .keys button:active { scale: 0.93; background: rgb(255 255 255 / 0.16); }
 .keys .del { font-size: 16px; }
 
+/* 給与明細 */
+.pf-title { min-height: 40px; display: flex; align-items: center; color: var(--muted); }
+.pf { display: grid; grid-template-columns: minmax(0, 1fr) clamp(120px, 42vw, 180px); gap: 12px; align-items: center; min-height: 64px; padding: 6px 0; border-top: 1px solid var(--line); }
+.pf > :first-child { min-height: 48px; display: flex; flex-direction: column; justify-content: center; overflow-wrap: anywhere; }
+.pf button > span:first-child { text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.35); text-underline-offset: 4px; }
+.pf small { color: var(--muted); font-size: 13px; }
+.pf .check-me { color: var(--accent); font-weight: 700; }
+.pf .field.n { height: 50px; margin: 0; font-size: 19px; }
+.pf-note { margin: 4px 0 10px; }
+.pay-now { margin-top: 10px; }
+.pay-now b { font-size: 16px; }
+.pay-bars { display: grid; grid-template-columns: repeat(6, 1fr); margin-top: 10px; }
+.pay-bars button { text-align: center; font-size: 13px; color: var(--muted); padding-bottom: 6px; border-radius: 12px; }
+.pay-bars button[aria-pressed='true'] { color: var(--text); font-weight: 700; background: rgb(255 255 255 / 0.1); }
+.pay-bars i { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; height: 120px; margin: 8px 0 6px; border-bottom: 1px solid rgb(255 255 255 / 0.2); }
+.pay-bars span { width: 22px; transition: height 0.6s var(--ease); }
+.pay-bars .net { background: #35a860; }
+.pay-bars .ded { background: #9d7df0; border-radius: 4px 4px 0 0; }
+.pay-bars .ot { background: #6fb7ff; border-radius: 4px 4px 0 0; }
+.pay-bars[aria-label^='残業'] i { height: 64px; }
+
 /* シート */
 .scrim { position: fixed; inset: 0; z-index: 5; background: rgb(0 0 0 / 0.5); display: flex; align-items: flex-end; justify-content: center; animation: fade 0.25s; }
 .sheet { width: 100%; max-width: 560px; max-height: 90%; overflow-y: auto; overscroll-behavior: contain; border-radius: 34px 34px 0 0; padding: 0 20px calc(env(safe-area-inset-bottom) + 24px); background: linear-gradient(180deg, rgb(48 56 52 / 0.98), rgb(22 26 24 / 0.99)); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / 0.5); animation: up 0.45s cubic-bezier(0.25, 1.1, 0.4, 1); }

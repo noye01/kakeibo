@@ -1,9 +1,9 @@
 import { isIsoDate } from './date'
 import { isValidAmount } from './money'
-import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, Payslip, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
 
 export const BACKUP_FORMAT = 'kakeibo-backup'
-export const BACKUP_VERSION = 5
+export const BACKUP_VERSION = 6
 
 export interface Backup {
   format: typeof BACKUP_FORMAT
@@ -25,6 +25,8 @@ export interface Backup {
   savingGoals: SavingGoal[]
   /** version 5 で追加 */
   loans: Loan[]
+  /** version 6 で追加。書き出した人の分だけを含む */
+  payslips: Payslip[]
 }
 
 export const buildBackup = (
@@ -223,6 +225,28 @@ export const isLoan = (v: unknown): v is Loan =>
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
+const SECTIONS: readonly unknown[] = ['pay', 'tax', 'saving', 'other', 'work']
+const isPayslipItem = (v: unknown) =>
+  isObj(v) &&
+  SECTIONS.includes(v.section) &&
+  isStr(v.name) && v.name.length > 0 &&
+  (v.section === 'work'
+    ? (v.unit === 'time' ? isYen(v.value) : v.unit === 'day' && isNum(v.value) && v.value >= 0)
+    : v.unit === undefined && Number.isSafeInteger(v.value))
+
+export const isPayslip = (v: unknown): v is Payslip =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isOptStr(v.member) &&
+  isIsoDate(v.payDate) &&
+  isStr(v.month) && isIsoDate(`${v.month}-01`) &&
+  (v.kind === 'salary' || v.kind === 'bonus') &&
+  Array.isArray(v.items) && v.items.every(isPayslipItem) &&
+  isYen(v.gross) && isYen(v.deductions) && isYen(v.net) &&
+  isNullableStr(v.transactionId) &&
+  isNum(v.updatedAt) &&
+  isDeleted(v.deletedAt)
+
 export interface ParseResult {
   backup: Backup
   /** 検証に失敗し除外したレコード数 */
@@ -264,6 +288,7 @@ export const parseBackup = (json: string): ParseResult => {
       cardBenefits: pick(raw.cardBenefits, isCardBenefit),
       savingGoals: pick(raw.savingGoals, isSavingGoal),
       loans: pick(raw.loans, isLoan),
+      payslips: pick(raw.payslips, isPayslip),
     },
     rejected,
   }

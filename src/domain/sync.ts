@@ -1,4 +1,4 @@
-import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, Loan, MerchantRule, Payslip, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
 
 /** 同期対象のレコード種別。Dexie のテーブル名と一致させる */
 export interface SyncRecords {
@@ -14,12 +14,15 @@ export interface SyncRecords {
   cardBenefits: CardBenefit
   savingGoals: SavingGoal
   loans: Loan
+  payslips: Payslip
 }
 export type SyncKind = keyof SyncRecords
 export const SYNC_KINDS: readonly SyncKind[] = [
   'transactions', 'categories', 'recurringRules', 'inboxItems', 'merchantRules',
-  'accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals', 'loans',
+  'accounts', 'balanceSnapshots', 'transfers', 'budgets', 'cardBenefits', 'savingGoals', 'loans', 'payslips',
 ]
+/** 持ち主 (record.member) の端末と自宅の PC だけで扱う種別。サーバーは、ほかの人の端末に存在も知らせない */
+export const isPrivateKind = (kind: SyncKind): kind is 'payslips' => kind === 'payslips'
 export type SyncChange = { [K in SyncKind]: { kind: K; record: SyncRecords[K] } }[SyncKind]
 
 export interface SyncRequest {
