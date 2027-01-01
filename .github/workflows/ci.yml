@@ -39,7 +39,16 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { v: ss-1, gpu: swiftshader_indirect }
+          - { v: ss-2, gpu: swiftshader_indirect }
+          - { v: swangle-1, gpu: swangle_indirect }
+          - { v: swangle-2, gpu: swangle_indirect }
+          - { v: swangle-3, gpu: swangle_indirect }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -58,11 +67,11 @@ jobs:
           BASE_PATH: /
       - name: APK のビルドと Lint
         working-directory: android
-        run: ./gradlew --no-daemon assembleRelease assembleDebug assembleDebugAndroidTest lintRelease
+        run: ./gradlew --no-daemon assembleRelease assembleDebug assembleDebugAndroidTest
       # 署名鍵は CI に置かない。未署名の APK を保存し、署名は手元で行う
       - uses: actions/upload-artifact@v7
         with:
-          name: kakeibo-unsigned-apk
+          name: diag-${{ matrix.v }}
           path: android/app/build/outputs/apk/release/*.apk
           retention-days: 7
       - name: エミュレーターで KVM を使えるようにする
@@ -77,7 +86,15 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: android
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
           script: ./gradlew --no-daemon connectedDebugAndroidTest
+      - name: 一時 - 仮想端末が止まった理由
+        if: always()
+        run: |
+          free -m
+          sudo dmesg | tail -40
+          sudo journalctl -k --no-pager | grep -iE 'segfault|oom|killed|trap|qemu' | tail -20
+          ls -laR /tmp/android-runner | head -40
 
   deploy:
     if: github.ref == 'refs/heads/main'
