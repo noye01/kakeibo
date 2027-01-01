@@ -39,7 +39,16 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { v: no-backdrop, cmd: "sed -i -E 's/-?-?(webkit-)?backdrop-filter: [^;]*;//g' src/index.css" , gpu: swiftshader_indirect }
+          - { v: no-blur, cmd: "sed -i -E 's/ filter: blur\\([0-9]+px\\);//' src/index.css", gpu: swiftshader_indirect }
+          - { v: no-webgl, cmd: "sed -i 's/const gl = .*/const gl = null as WebGLRenderingContext | null/' src/ui/glass.ts", gpu: swiftshader_indirect }
+          - { v: none, cmd: "sed -i -E 's/-?-?(webkit-)?backdrop-filter: [^;]*;//g; s/ filter: blur\\([0-9]+px\\);//; s/drop-shadow\\([^;]*;/none;/' src/index.css; sed -i 's/const gl = .*/const gl = null as WebGLRenderingContext | null/' src/ui/glass.ts", gpu: swiftshader_indirect }
+          - { v: swangle, cmd: "true", gpu: swangle_indirect }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -52,6 +61,8 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
       - run: npm ci
+      - run: ${{ matrix.cmd }}
+      - run: git diff --stat
       # APK では画面をオリジン直下に置くため、Pages 用の BASE_PATH は使わない
       - run: npm run build:android
         env:
@@ -62,7 +73,7 @@ jobs:
       # 署名鍵は CI に置かない。未署名の APK を保存し、署名は手元で行う
       - uses: actions/upload-artifact@v7
         with:
-          name: kakeibo-unsigned-apk
+          name: diag-${{ matrix.v }}
           path: android/app/build/outputs/apk/release/*.apk
           retention-days: 7
       - name: エミュレーターで KVM を使えるようにする
@@ -77,6 +88,7 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: android
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none
           script: ./gradlew --no-daemon connectedDebugAndroidTest
 
   deploy:
