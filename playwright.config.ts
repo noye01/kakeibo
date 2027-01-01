@@ -10,6 +10,7 @@ export default defineConfig({
   projects: [
     { name: 'iphone', use: { ...devices['iPhone 15'], browserName: process.env.E2E_WEBKIT ? 'webkit' : 'chromium' } },
     { name: 'android', use: { ...devices['Pixel 7'] } },
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
+    // 使い方のテストは件数が多いため、実際に使うスマホの 2 種類だけで実行する
+    { name: 'desktop', testIgnore: 'usage.spec.ts', use: { ...devices['Desktop Chrome'] } },
   ],
 })

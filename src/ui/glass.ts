@@ -5,6 +5,17 @@ import { useEffect, useRef, type RefObject } from 'react'
  * backdrop-filter に SVG フィルターを使えるのは Chromium だけなので、ほかはぼかしのまま表示する。
  */
 const CHROMIUM = /Chrome\//.test(navigator.userAgent)
+/** GPU を使えない環境では屈折の計算が重く、エミュレーターは停止する。ぼかしだけにする */
+const hasGpu = (): boolean => {
+  const gl = document.createElement('canvas').getContext('webgl')
+  if (!gl) return false
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
+  gl.getExtension('WEBGL_lose_context')?.loseContext()
+  return !/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(name)
+}
+let refracts: boolean | undefined
+const canRefract = () => (refracts ??= CHROMIUM && hasGpu())
 const NS = 'http://www.w3.org/2000/svg'
 const made = new Set<string>()
 let defs: SVGDefsElement | null = null
@@ -81,7 +92,7 @@ export const useGlass = ({ bezel, power, blur }: GlassShape): RefObject<HTMLSpan
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const el = ref.current
-    if (!el || !CHROMIUM) return
+    if (!el || !canRefract()) return
     const observer = new ResizeObserver(() => refract(el, { bezel, power, blur }))
     observer.observe(el)
     return () => observer.disconnect()
