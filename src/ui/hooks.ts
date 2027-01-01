@@ -1,9 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useMemo, useSyncExternalStore } from 'react'
 import { db, type SyncState } from '../db/db'
-import { addDays, today } from '../domain/date'
+import { addDays, currentYearMonth, today } from '../domain/date'
 import { accountBalance, type AccountBalance } from '../domain/accounts'
-import type { Account, Category, InboxItem, Transaction, Transfer, TxType } from '../domain/types'
+import { cardHistoryStart, DEFAULT_CARD } from '../domain/cards'
+import type { Account, Budget, CardBenefit, Category, InboxItem, SavingGoal, Transaction, Transfer, TxType } from '../domain/types'
 import { syncStatus, type SyncStatus } from '../sync/client'
 
 const EMPTY: never[] = []
@@ -84,3 +85,36 @@ export const useRecentTransfers = (): Transfer[] =>
   useLiveQuery(async () =>
     (await db.transfers.where('date').aboveOrEqual(addDays(today(), -RECENT_DAYS)).reverse().sortBy('date')).filter((t) => t.deletedAt === null),
   ) ?? EMPTY
+
+export const useCards = (): Account[] => useAccounts().filter((a) => a.kind === 'card')
+
+/** カードの集計に使う取引と特典 */
+export const useCardActivity = (): { txs: Transaction[]; benefits: CardBenefit[] } =>
+  useLiveQuery(async () => {
+    const cards = await db.accounts.filter((a) => a.kind === 'card' && a.deletedAt === null).toArray()
+    if (cards.length === 0) return NO_ACTIVITY
+    const from = cardHistoryStart(cards.map((a) => a.card ?? DEFAULT_CARD), today())
+    return {
+      txs: await db.transactions.where('date').aboveOrEqual(from).filter((t) => t.accountId !== undefined).toArray(),
+      benefits: await db.cardBenefits.filter((b) => b.deletedAt === null).toArray(),
+    }
+  }) ?? NO_ACTIVITY
+const NO_ACTIVITY: { txs: Transaction[]; benefits: CardBenefit[] } = { txs: EMPTY, benefits: EMPTY }
+
+/** 今月のカード利用通知のうち、どのカードか決まっていない支払いの件数 */
+export const useUnassignedCardPayments = (): number =>
+  useLiveQuery(async () => {
+    const items = await db.inboxItems
+      .where('date')
+      .aboveOrEqual(`${currentYearMonth()}-01`)
+      .filter((i) => i.source === 'smbc-vpass-notice' && i.status === 'accepted' && i.transactionId !== null)
+      .toArray()
+    const txs = await db.transactions.bulkGet(items.map((i) => i.transactionId!))
+    return txs.filter((t) => t && t.deletedAt === null && !t.accountId).length
+  }) ?? 0
+
+/** undefined は読み込み中 */
+export const useBudgets = (): Budget[] | undefined => useLiveQuery(() => db.budgets.toArray())
+
+export const useGoals = (): SavingGoal[] =>
+  useLiveQuery(async () => (await db.savingGoals.toArray()).filter((g) => g.deletedAt === null)) ?? EMPTY

@@ -5,14 +5,23 @@ import { formatSignedYen, formatYen } from '../domain/money'
 import { decodeCsv, guessFormat, headerRow, matchesFormat, parseCsv, parseSignedYen, readStatement } from '../domain/statement'
 import type { Account, AccountKind, StatementColumns, StatementFormat } from '../domain/types'
 import type { StatementSummary } from '../db/repository'
+import { CardScreen } from './CardScreen'
 import { useAccounts, useBalances, useRecentTransfers } from './hooks'
 import { repo } from './repo'
 
 const yen = (n: number) => (n < 0 ? formatSignedYen(n) : formatYen(n))
 
-export function AccountsScreen() {
+interface Props {
+  /** 詳細を表示するカード */
+  cardId: string | null
+  onOpenCard: (id: string | null) => void
+}
+
+export function AccountsScreen({ cardId, onOpenCard }: Props) {
   const accounts = useAccounts()
   const balances = useBalances()
+  const card = accounts.find((a) => a.id === cardId && a.kind === 'card')
+  if (card) return <CardScreen key={card.id} account={card} onBack={() => onOpenCard(null)} />
   return (
     <section>
       <h2 className="screen-title">口座</h2>
@@ -26,7 +35,7 @@ export function AccountsScreen() {
         <p className="note">口座番号、ID、パスワードは入力しないでください。明細は、金融機関のサイトで保存した CSV から取り込みます。</p>
         {accounts.length === 0 && <p className="empty">口座はまだありません</p>}
         <ul className="account-list">
-          {accounts.map((a) => <AccountRow key={a.id} account={a} balance={balances.get(a.id)} />)}
+          {accounts.map((a) => <AccountRow key={a.id} account={a} balance={balances.get(a.id)} onOpenCard={onOpenCard} />)}
         </ul>
       </div>
       <AddAccount />
@@ -70,7 +79,7 @@ const resultText = (r: StatementSummary) =>
   (r.known ? `、取り込み済み ${r.known} 件` : '') +
   (r.unreadable ? `、金額を読み取れない行 ${r.unreadable} 件` : '')
 
-function AccountRow({ account, balance }: { account: Account; balance: AccountBalance | undefined }) {
+function AccountRow({ account, balance, onOpenCard }: { account: Account; balance: AccountBalance | undefined; onOpenCard: (id: string) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [editing, setEditing] = useState(false)
   const [message, setMessage] = useState('')
@@ -115,6 +124,7 @@ function AccountRow({ account, balance }: { account: Account; balance: AccountBa
         {account.lastImportedOn && ` / 最終取り込み ${account.lastImportedOn}`}
       </p>
       <div className="row-actions">
+        {account.kind === 'card' && <button type="button" onClick={() => onOpenCard(account.id)}>利用状況と設定</button>}
         {account.kind !== 'securities' && (
           <label className="file-button">
             明細 CSV を取り込む

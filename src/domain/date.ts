@@ -40,3 +40,5 @@ export const formatYearMonth = (ym: YearMonth): string => {
   const [y, m] = ym.split('-').map(Number)
   return `${y}年${m}月`
 }
+
+export const formatMonthDay = (date: IsoDate): string => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`

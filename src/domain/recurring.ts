@@ -37,6 +37,7 @@ export const generateRecurring = (rules: readonly RecurringRule[], today: IsoDat
         amount: r.amount,
         categoryId: r.categoryId,
         memo: r.memo,
+        ...(r.accountId && { accountId: r.accountId }),
         deletedAt: null,
       })
       last = ym

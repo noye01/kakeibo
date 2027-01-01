@@ -1,7 +1,7 @@
 import Dexie, { type DBCore, type DBCoreMutateRequest, type EntityTable, type Table } from 'dexie'
 import { defaultCategories } from '../domain/defaults'
 import { SYNC_KINDS, type SyncKind } from '../domain/sync'
-import type { Account, BalanceSnapshot, Category, InboxItem, MerchantRule, RecurringRule, Transaction, Transfer } from '../domain/types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from '../domain/types'
 
 /** 未送信の変更があるレコード。内容は送信時に各テーブルから読む */
 export interface OutboxEntry {
@@ -60,6 +60,9 @@ export class KakeiboDB extends Dexie {
   accounts!: EntityTable<Account, 'id'>
   balanceSnapshots!: EntityTable<BalanceSnapshot, 'id'>
   transfers!: EntityTable<Transfer, 'id'>
+  budgets!: EntityTable<Budget, 'id'>
+  cardBenefits!: EntityTable<CardBenefit, 'id'>
+  savingGoals!: EntityTable<SavingGoal, 'id'>
   outbox!: Table<OutboxEntry, [SyncKind, string]>
   meta!: EntityTable<SyncState, 'key'>
 
@@ -77,6 +80,7 @@ export class KakeiboDB extends Dexie {
     })
     this.version(3).stores({ outbox: '[kind+id]', meta: 'key' })
     this.version(4).stores({ accounts: 'id', balanceSnapshots: 'id, accountId', transfers: 'id, date' })
+    this.version(5).stores({ budgets: 'id', cardBenefits: 'id, accountId', savingGoals: 'id' })
     this.use({ stack: 'dbcore', name: 'outbox', create: recordChanges })
     this.on('populate', (tx) => {
       tx.table('categories').bulkAdd(defaultCategories())

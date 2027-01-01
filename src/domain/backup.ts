@@ -1,9 +1,9 @@
 import { isIsoDate } from './date'
 import { isValidAmount } from './money'
-import type { Account, BalanceSnapshot, Category, InboxItem, MerchantRule, RecurringRule, Transaction, Transfer } from './types'
+import type { Account, BalanceSnapshot, Budget, CardBenefit, Category, InboxItem, MerchantRule, RecurringRule, SavingGoal, Transaction, Transfer } from './types'
 
 export const BACKUP_FORMAT = 'kakeibo-backup'
-export const BACKUP_VERSION = 3
+export const BACKUP_VERSION = 4
 
 export interface Backup {
   format: typeof BACKUP_FORMAT
@@ -19,6 +19,10 @@ export interface Backup {
   accounts: Account[]
   balanceSnapshots: BalanceSnapshot[]
   transfers: Transfer[]
+  /** version 4 で追加 */
+  budgets: Budget[]
+  cardBenefits: CardBenefit[]
+  savingGoals: SavingGoal[]
 }
 
 export const buildBackup = (
@@ -67,6 +71,7 @@ export const isRecurringRule = (v: unknown): v is RecurringRule =>
   isValidAmount(v.amount) &&
   isStr(v.categoryId) &&
   isStr(v.memo) &&
+  isOptStr(v.accountId) &&
   typeof v.active === 'boolean' &&
   (v.lastGenerated === null || (isStr(v.lastGenerated) && /^\d{4}-\d{2}$/.test(v.lastGenerated))) &&
   isNum(v.updatedAt) &&
@@ -111,6 +116,21 @@ const isFormat = (v: unknown) =>
   isColumn(v.columns.date) && isColumn(v.columns.description) &&
   [v.columns.out, v.columns.in, v.columns.signed, v.columns.balance].every(isNullableColumn)
 
+const isIntIn = (v: unknown, min: number, max: number) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max
+const isYen = (v: unknown) => isIntIn(v, 0, Number.MAX_SAFE_INTEGER)
+const isTarget = (v: unknown) =>
+  isObj(v) && isValidAmount(v.amount) && isIsoDate(v.from) && isIsoDate(v.to) && v.from <= v.to
+const isCardSettings = (v: unknown) =>
+  isObj(v) &&
+  (v.closingDay === null || isIntIn(v.closingDay, 1, 31)) &&
+  (v.paymentDay === null || isIntIn(v.paymentDay, 1, 31)) &&
+  isIntIn(v.paymentMonthOffset, 0, 2) &&
+  isYen(v.annualFee) &&
+  isIntIn(v.feeMonth, 1, 12) &&
+  isIntIn(v.pointRateBp, 0, 10_000) &&
+  (v.target === null || isTarget(v.target)) &&
+  (v.noticeSource === null || v.noticeSource === 'smbc-vpass-notice')
+
 const KINDS: readonly unknown[] = ['bank', 'card', 'securities', 'emoney']
 
 export const isAccount = (v: unknown): v is Account =>
@@ -120,6 +140,7 @@ export const isAccount = (v: unknown): v is Account =>
   isStr(v.name) &&
   (v.format === null || isFormat(v.format)) &&
   (v.lastImportedOn === null || isIsoDate(v.lastImportedOn)) &&
+  (v.card === undefined || isCardSettings(v.card)) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
@@ -141,6 +162,32 @@ export const isTransfer = (v: unknown): v is Transfer =>
   isNullableStr(v.toAccountId) &&
   isStr(v.sourceAccountId) &&
   isStr(v.memo) &&
+  isNum(v.updatedAt) &&
+  isDeleted(v.deletedAt)
+
+export const isBudget = (v: unknown): v is Budget =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isStr(v.fromMonth) && isIsoDate(`${v.fromMonth}-01`) &&
+  isYen(v.amount) &&
+  isNum(v.updatedAt)
+
+export const isCardBenefit = (v: unknown): v is CardBenefit =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isStr(v.accountId) &&
+  isIsoDate(v.date) &&
+  isStr(v.name) &&
+  isValidAmount(v.value) &&
+  isNum(v.updatedAt) &&
+  isDeleted(v.deletedAt)
+
+export const isSavingGoal = (v: unknown): v is SavingGoal =>
+  isObj(v) &&
+  isStr(v.id) && v.id.length > 0 &&
+  isStr(v.name) &&
+  isValidAmount(v.targetAmount) &&
+  isYen(v.currentAmount) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
@@ -181,6 +228,9 @@ export const parseBackup = (json: string): ParseResult => {
       accounts: pick(raw.accounts, isAccount),
       balanceSnapshots: pick(raw.balanceSnapshots, isBalanceSnapshot),
       transfers: pick(raw.transfers, isTransfer),
+      budgets: pick(raw.budgets, isBudget),
+      cardBenefits: pick(raw.cardBenefits, isCardBenefit),
+      savingGoals: pick(raw.savingGoals, isSavingGoal),
     },
     rejected,
   }

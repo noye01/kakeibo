@@ -66,7 +66,7 @@ describe('backup', () => {
   })
 
   it('ラウンドトリップし、不正レコードは除外件数に数える', () => {
-    const b = buildBackup({ transactions: [t({})], categories: defaultCategories(), recurringRules: [], inboxItems: [], merchantRules: [], accounts: [], balanceSnapshots: [], transfers: [] }, 5)
+    const b = buildBackup({ transactions: [t({})], categories: defaultCategories(), recurringRules: [], inboxItems: [], merchantRules: [], accounts: [], balanceSnapshots: [], transfers: [], budgets: [], cardBenefits: [], savingGoals: [] }, 5)
     const json = JSON.stringify({ ...b, transactions: [...b.transactions, { ...t({}), amount: -1 }, 'x'] })
     const r = parseBackup(json)
     expect(r.backup.transactions).toEqual([t({})])

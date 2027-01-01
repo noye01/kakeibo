@@ -1,8 +1,15 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { preview } from 'vite'
+
+const openTab = (page: Page, name: string) => page.locator('.tabbar').getByRole('button', { name }).click()
+const openSettings = async (page: Page) => {
+  await openTab(page, 'ホーム')
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+}
 
 test('支出を登録し、履歴とレポートに反映される', async ({ page }) => {
   await page.goto('./')
+  await openTab(page, '入力')
   await page.getByRole('textbox', { name: '金額' }).fill('1,280')
   await page.getByRole('button', { name: '食費' }).click()
   await page.getByRole('textbox', { name: 'メモ' }).fill('スーパー')
@@ -13,11 +20,11 @@ test('支出を登録し、履歴とレポートに反映される', async ({ pa
   await page.getByRole('textbox', { name: '金額' }).fill('300000')
   await page.getByRole('button', { name: '登録' }).click()
 
-  await page.getByRole('button', { name: /履歴/ }).click()
+  await openTab(page, '履歴')
   await expect(page.getByText('スーパー')).toBeVisible()
   await expect(page.getByText('-¥1,280')).toBeVisible()
 
-  await page.getByRole('button', { name: /レポート/ }).click()
+  await openTab(page, 'レポート')
   await expect(page.locator('.summary')).toContainText('¥300,000')
   await expect(page.locator('.summary')).toContainText('+¥298,720')
   await expect(page.locator('.cat-bars')).toContainText('食費')
@@ -25,9 +32,10 @@ test('支出を登録し、履歴とレポートに反映される', async ({ pa
 
 test('取引の編集と削除', async ({ page }) => {
   await page.goto('./')
+  await openTab(page, '入力')
   await page.getByRole('textbox', { name: '金額' }).fill('500')
   await page.getByRole('button', { name: '登録' }).click()
-  await page.getByRole('button', { name: /履歴/ }).click()
+  await openTab(page, '履歴')
   await page.getByText('-¥500').click()
   await page.getByRole('textbox', { name: '金額' }).fill('700')
   await page.getByRole('button', { name: '更新' }).click()
@@ -54,6 +62,7 @@ test('Service Worker 登録後はサーバーに接続できなくても起動�
   await expect(fetch(url)).rejects.toThrow()
 
   await page.reload()
+  await openTab(page, '入力')
   await page.getByRole('textbox', { name: '金額' }).fill('100')
   await page.getByRole('button', { name: '登録' }).click()
   await expect(page.getByRole('status')).toHaveText('支出 ¥100 を登録しました')
@@ -61,9 +70,10 @@ test('Service Worker 登録後はサーバーに接続できなくても起動�
 
 test('JSON 書き出し → 取り込みで重複しない', async ({ page }) => {
   await page.goto('./')
+  await openTab(page, '入力')
   await page.getByRole('textbox', { name: '金額' }).fill('999')
   await page.getByRole('button', { name: '登録' }).click()
-  await page.getByRole('button', { name: /設定/ }).click()
+  await openSettings(page)
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'JSON 書き出し' }).click()])
   const path = await download.path()
   await page.locator('input[type=file]').setInputFiles(path)
@@ -74,9 +84,11 @@ test('外部ホストへの通信が発生しない', async ({ page }) => {
   const external: string[] = []
   page.on('request', (r) => { if (!r.url().startsWith('http://localhost:4173')) external.push(r.url()) })
   await page.goto('./')
+  await openTab(page, '入力')
   await page.getByRole('textbox', { name: '金額' }).fill('100')
   await page.getByRole('button', { name: '登録' }).click()
-  for (const tab of [/履歴/, /レポート/, /設定/]) await page.getByRole('button', { name: tab }).click()
+  for (const tab of ['履歴', 'レポート', '口座']) await openTab(page, tab)
+  await openSettings(page)
   expect(external).toEqual([])
 })
 
@@ -97,6 +109,7 @@ test('Android 版: 決済通知を自動で登録し、カテゴリの修正を�
     })
   })
   await page.goto('./')
+  await page.getByRole('button', { name: '確認待ち 1 件を確認する' }).click()
   const panel = page.locator('.inbox')
   await expect(panel).toContainText('架空の長い名前の専門店 渋谷スクエア東口店')
   await expect(panel).toContainText('¥1,200')
@@ -106,7 +119,7 @@ test('Android 版: 決済通知を自動で登録し、カテゴリの修正を�
   await expect(panel).toHaveCount(0)
 
   await page.evaluate(() => (window as unknown as { pushNotice(id: string, a: number): void }).pushNotice('T2', 800))
-  await page.getByRole('button', { name: /レポート/ }).click()
+  await openTab(page, 'レポート')
   await expect(page.locator('.cat-bars')).toContainText('娯楽')
   await expect(page.locator('.summary')).toContainText('¥2,000')
 })

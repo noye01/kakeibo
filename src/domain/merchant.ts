@@ -7,6 +7,7 @@ const NAMESPACE = '6f0c1c5e-6a0b-4d0e-9a53-3b7f5a1f2c84'
 export const inboxId = (source: InboxSource, sourceKey: string) => uuidv5(`inbox|${source}|${sourceKey}`, NAMESPACE)
 export const inboxTransactionId = (id: string) => uuidv5(`tx|${id}`, NAMESPACE)
 export const balanceId = (accountId: string, date: IsoDate) => uuidv5(`balance|${accountId}|${date}`, NAMESPACE)
+export const budgetId = (fromMonth: string) => uuidv5(`budget|${fromMonth}`, NAMESPACE)
 export const transferId = (itemId: string) => uuidv5(`transfer|${itemId}`, NAMESPACE)
 export const merchantRuleId = (merchantKey: string) => uuidv5(`merchant|${merchantKey}`, NAMESPACE)
 

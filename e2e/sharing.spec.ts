@@ -65,7 +65,7 @@ test('2 台で登録し、PC の停止中の入力も再開後に同期される
   await add(a.page, '1280', 'スーパー')
   await expect.poll(() => store.db.prepare("SELECT COUNT(*) AS n FROM records WHERE kind = 'transactions'").get()!.n).toBe(1)
   await b.page.locator('.sync-bar').click()
-  await b.page.getByRole('button', { name: /履歴/ }).click()
+  await b.page.locator('.tabbar').getByRole('button', { name: '履歴' }).click()
   await expect(b.page.getByText('たろうスーパー')).toBeVisible()
 
   await a.page.evaluate(() => navigator.serviceWorker.ready.then(() => {}))
@@ -82,10 +82,11 @@ test('2 台で登録し、PC の停止中の入力も再開後に同期される
     await p.locator('.sync-bar').click()
     await expect(p.locator('.sync-bar')).toHaveText(/^最終同期 [^・]*$/)
   }
-  await b.page.getByRole('button', { name: /履歴/ }).click()
+  await b.page.locator('.tabbar').getByRole('button', { name: '履歴' }).click()
   await expect(b.page.getByText('たろう外出中')).toBeVisible()
 
-  await a.page.getByRole('button', { name: /設定/ }).click()
+  await a.page.locator('.tabbar').getByRole('button', { name: 'ホーム' }).click()
+  await a.page.getByRole('button', { name: '設定', exact: true }).click()
   await expect(a.page.getByText('重複の可能性がある取引 (1 組)')).toBeVisible()
   await a.page.getByText('はなこ: 食費 同じ買い物').locator('..').getByRole('button').click()
   await expect(a.page.getByText('重複の可能性がある取引')).toHaveCount(0)
@@ -138,6 +139,6 @@ test('登録を取り消した端末は、データを残したまま再登録�
   await page.getByRole('textbox', { name: '登録コード' }).fill(pairing.issue('たろう'))
   await page.getByRole('button', { name: '登録', exact: true }).first().click()
   await expect(page.locator('.pair')).toHaveCount(0)
-  await page.getByRole('button', { name: /履歴/ }).click()
+  await page.locator('.tabbar').getByRole('button', { name: '履歴' }).click()
   await expect(page.getByText('残す')).toBeVisible()
 })

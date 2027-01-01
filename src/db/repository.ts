@@ -1,9 +1,11 @@
 import { v7 as uuidv7 } from 'uuid'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
+import { addDays } from '../domain/date'
 import { generateRecurring, isRecurringId } from '../domain/recurring'
 import { maxMonth, mergeRecord, type SyncKind } from '../domain/sync'
 import {
   balanceId,
+  budgetId,
   daysBetween,
   findSamePayment,
   guessCategory,
@@ -21,15 +23,20 @@ import type {
   Account,
   AccountKind,
   BalanceSnapshot,
+  Budget,
+  CardBenefit,
+  CardSettings,
   Category,
   InboxItem,
   IsoDate,
   MerchantRule,
   RecurringRule,
+  SavingGoal,
   StatementFormat,
   Transaction,
   Transfer,
   TxType,
+  YearMonth,
 } from '../domain/types'
 import type { KakeiboDB } from './db'
 
@@ -39,6 +46,8 @@ export interface TxInput {
   amount: number
   categoryId: string
   memo: string
+  /** 支払いに使った口座。null は口座を外す。編集時に省略すると変更しない */
+  accountId?: string | null
 }
 
 export interface ImportSummary {
@@ -127,10 +136,21 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         await db.transactions.update(t.id, { categoryId, unconfirmed: false, updatedAt: after(t.updatedAt) })
   }
 
+  /** 通知の経路に対応付けたカード */
+  const noticeAccount = async (source: InboxItem['source']): Promise<string | undefined> =>
+    source === 'csv' ? undefined : (await db.accounts.filter((a) => a.deletedAt === null && a.card?.noticeSource === source).first())?.id
+
+  /** 口座が決まっていない取引に、支払いに使った口座を記録する */
+  const assignAccount = async (transactionId: string | null | undefined, accountId: string): Promise<void> => {
+    const t = transactionId ? await db.transactions.get(transactionId) : undefined
+    if (t && !t.accountId) await db.transactions.update(t.id, { accountId, updatedAt: after(t.updatedAt) })
+  }
+
   /** 記録を取引として登録する。取引 ID は記録の ID から決まるため、2 台で処理しても 1 件に収束する */
   const accept = async (item: InboxItem, amount: number, categoryId: string, unconfirmed: boolean): Promise<void> => {
     const id = inboxTransactionId(item.id)
     const prev = await db.transactions.get(id)
+    const accountId = item.accountId ?? (await noticeAccount(item.source))
     await db.transactions.put({
       id,
       date: item.date,
@@ -143,7 +163,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       updatedAt: after(prev?.updatedAt),
       deletedAt: null,
       unconfirmed,
-      ...(item.accountId && { accountId: item.accountId }),
+      ...(accountId && { accountId }),
     })
     const { reason: _, ...rest } = item
     await db.inboxItems.put({
@@ -230,6 +250,17 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     await db.inboxItems.put({ ...rest, status: 'ignored', transferId: id, updatedAt: after(item.updatedAt) })
   }
 
+  /** カードに対応付けた定期取引のうち、この支払いに当たるもの。別の記録と結び付いたものは除く */
+  const recurringPayment = async (accountId: string, amount: number, date: IsoDate): Promise<Transaction | undefined> => {
+    const near = await db.transactions
+      .where('date')
+      .between(addDays(date, -MERGE_WINDOW_DAYS), addDays(date, MERGE_WINDOW_DAYS), true, true)
+      .filter((t) => isRecurringId(t.id) && t.deletedAt === null && t.accountId === accountId && t.amount === amount && t.type === 'expense')
+      .toArray()
+    for (const t of near) if ((await db.inboxItems.where('transactionId').equals(t.id).count()) === 0) return t
+    return undefined
+  }
+
   /** 明細 1 件を、振替・既存の取引への統合・新しい取引・確認待ちのいずれかにする */
   const placeRow = async (item: InboxItem, kind: AccountKind, ctx: MatchContext): Promise<keyof StatementSummary> => {
     const key = merchantKeyOf(item.merchant)
@@ -282,7 +313,8 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     if (best.item) {
       await mergeInto(rest, best.item)
       const target = best.item.transactionId ? await db.transactions.get(best.item.transactionId) : undefined
-      if (target && !target.accountId)
+      // 通知の経路からはカードを取り違えることがあるため、明細の口座を優先する
+      if (target && target.accountId !== item.accountId && (best.item.source !== 'csv' || !target.accountId))
         await db.transactions.update(target.id, { accountId: item.accountId, updatedAt: after(target.updatedAt) })
     } else {
       const t = (await db.transactions.get(best.tx.id))!
@@ -311,21 +343,23 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
   const allTables = [
     db.transactions, db.categories, db.inboxItems, db.merchantRules, db.meta, db.accounts, db.balanceSnapshots, db.transfers,
   ]
+  const noticeTables = [db.transactions, db.categories, db.inboxItems, db.merchantRules, db.meta, db.accounts]
 
   return {
-    async addTransaction(input: TxInput): Promise<string> {
+    async addTransaction({ accountId, ...input }: TxInput): Promise<string> {
       const now = clock()
       const id = uuidv7()
-      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null, ...(await createdBy()) })
+      await db.transactions.add({ ...input, id, createdAt: now, updatedAt: now, deletedAt: null, ...(await createdBy()), ...(accountId && { accountId }) })
       return id
     },
 
-    async updateTransaction(id: string, input: TxInput): Promise<void> {
+    async updateTransaction(id: string, { accountId, ...input }: TxInput): Promise<void> {
       await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
         const prev = await db.transactions.get(id)
         if (!prev) return
         await db.transactions.update(id, {
           ...input,
+          ...(accountId !== undefined && { accountId: accountId ?? undefined }),
           ...(prev.unconfirmed === undefined ? {} : { unconfirmed: false }),
           updatedAt: after(prev.updatedAt),
         })
@@ -350,7 +384,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     /** 決済通知を取り込む。同じ通知を何度渡しても結果は変わらない */
     async ingestNotices(notices: readonly RawNotice[]): Promise<IngestSummary> {
       const out: IngestSummary = { accepted: 0, pending: 0, merged: 0 }
-      await db.transaction('rw', [db.transactions, db.categories, db.inboxItems, db.merchantRules, db.meta], async () => {
+      await db.transaction('rw', noticeTables, async () => {
         for (const n of [...notices].sort((a, b) => a.postedAt - b.postedAt)) {
           const p = parseNotice(n)
           if (!p) continue
@@ -373,12 +407,20 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             out.pending++
             continue
           }
+          const card = await noticeAccount(p.source)
+          const recurring = card ? await recurringPayment(card, p.amount, p.date) : undefined
+          if (recurring) {
+            await db.inboxItems.put({ ...item, status: 'merged', transactionId: recurring.id, rawText: '' })
+            out.merged++
+            continue
+          }
           const same = findSamePayment(item, await db.inboxItems.toArray())
           if (same.length > 1) {
             await db.inboxItems.add(item)
             out.pending++
           } else if (same.length === 1) {
             await mergeInto(item, same[0]!)
+            if (card) await assignAccount(same[0]!.transactionId, card)
             out.merged++
           } else {
             await accept(item, p.amount, categoryId, !learned)
@@ -410,9 +452,16 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
 
     /** 自動でまとめた記録を、別の支払いとして登録し直す */
     async unmergeInboxItem(id: string): Promise<void> {
-      await db.transaction('rw', [db.transactions, db.categories, db.inboxItems, db.merchantRules, db.meta], async () => {
+      await db.transaction('rw', noticeTables, async () => {
         const item = await db.inboxItems.get(id)
         if (item?.status !== 'merged' || item.amount === null) return
+        // 統合によって相手の取引に付けた口座を外す。残すと、カード別の集計で二重に数える
+        const target = item.mergedInto ? await db.inboxItems.get(item.mergedInto) : undefined
+        const own = item.accountId ?? (await noticeAccount(item.source))
+        if (target?.transactionId && own && target.accountId !== own && (await noticeAccount(target.source)) !== own) {
+          const t = await db.transactions.get(target.transactionId)
+          if (t?.accountId === own) await db.transactions.update(t.id, { accountId: undefined, updatedAt: after(t.updatedAt) })
+        }
         const { categoryId, learned } = await resolveCategory(item.merchant, item.type)
         await accept(item, item.amount, categoryId, !learned)
       })
@@ -466,10 +515,57 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         name: a.name,
         format: prev?.format ?? null,
         lastImportedOn: prev?.lastImportedOn ?? null,
+        ...(prev?.card && { card: prev.card }),
         updatedAt: after(prev?.updatedAt),
         deletedAt: null,
       })
       return id
+    },
+
+    /** カードの設定を保存する。通知の経路を割り当てたときは、記録済みの支払いにも適用する */
+    async saveCard(accountId: string, card: CardSettings): Promise<void> {
+      await db.transaction('rw', db.accounts, db.transactions, db.inboxItems, async () => {
+        const account = await db.accounts.get(accountId)
+        if (!account || account.deletedAt !== null) throw new Error('カードが見つかりません')
+        const source = card.noticeSource
+        if (source)
+          for (const a of await db.accounts.filter((a) => a.id !== accountId && a.card?.noticeSource === source).toArray())
+            await db.accounts.update(a.id, { card: { ...a.card!, noticeSource: null }, updatedAt: after(a.updatedAt) })
+        await db.accounts.update(accountId, { card, updatedAt: after(account.updatedAt) })
+        if (!source || account.card?.noticeSource === source) return
+        for (const i of await db.inboxItems.filter((i) => i.source === source).toArray()) {
+          if (i.status === 'accepted') await assignAccount(i.transactionId, accountId)
+          if (i.status === 'merged' && i.mergedInto) await assignAccount((await db.inboxItems.get(i.mergedInto))?.transactionId, accountId)
+        }
+      })
+    },
+
+    async addCardBenefit(b: Pick<CardBenefit, 'accountId' | 'date' | 'name' | 'value'>): Promise<void> {
+      await db.cardBenefits.add({ ...b, id: uuidv7(), updatedAt: clock(), deletedAt: null })
+    },
+
+    async deleteCardBenefit(id: string): Promise<void> {
+      const now = after((await db.cardBenefits.get(id))?.updatedAt)
+      await db.cardBenefits.update(id, { deletedAt: now, updatedAt: now })
+    },
+
+    /** fromMonth 以降の月の予算を決める。0 は予算なし */
+    async saveBudget(fromMonth: YearMonth, amount: number): Promise<void> {
+      const id = budgetId(fromMonth)
+      const prev = await db.budgets.get(id)
+      await db.budgets.put({ id, fromMonth, amount, updatedAt: after(prev?.updatedAt) })
+    },
+
+    async saveGoal(g: Pick<SavingGoal, 'name' | 'targetAmount' | 'currentAmount'> & { id?: string }): Promise<void> {
+      const id = g.id ?? uuidv7()
+      const prev = await db.savingGoals.get(id)
+      const { name, targetAmount, currentAmount } = g
+      await db.savingGoals.put({ id, name, targetAmount, currentAmount, updatedAt: after(prev?.updatedAt), deletedAt: null })
+    },
+
+    async deleteGoal(id: string): Promise<void> {
+      const now = after((await db.savingGoals.get(id))?.updatedAt)
+      await db.savingGoals.update(id, { deletedAt: now, updatedAt: now })
     },
 
     /** 口座を一覧から外す。取り込んだ取引と振替は残す */
@@ -587,7 +683,19 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         const now = clock()
         // 相手の端末が生成した分は、削除済みを含めて作り直さない
         const existing = await db.transactions.bulkGet(gen.transactions.map((t) => t.id))
-        const added = gen.transactions.filter((_, i) => !existing[i]).map((t) => ({ ...t, createdAt: now }))
+        const fresh = gen.transactions.filter((_, i) => !existing[i])
+        // カードの通知や明細で先に記録された支払いは、定期取引として重ねて登録しない
+        const recorded = await Promise.all(
+          fresh.map(async (t) =>
+            t.accountId !== undefined &&
+            (await db.transactions
+              .where('date')
+              .between(addDays(t.date, -MERGE_WINDOW_DAYS), addDays(t.date, MERGE_WINDOW_DAYS), true, true)
+              .filter((o) => !isRecurringId(o.id) && o.deletedAt === null && o.accountId === t.accountId && o.amount === t.amount && o.type === t.type)
+              .count()) > 0,
+          ),
+        )
+        const added = fresh.filter((_, i) => !recorded[i]).map((t) => ({ ...t, createdAt: now }))
         await db.transactions.bulkAdd(added)
         // updatedAt は変えない。自動生成が、相手によるルールの編集を上書きしないようにするため
         for (const [id, ym] of gen.lastGenerated) await db.recurringRules.update(id, { lastGenerated: ym })
@@ -596,7 +704,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     },
 
     async exportBackup(): Promise<Backup> {
-      const [transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers] = await Promise.all([
+      const [transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals] = await Promise.all([
         db.transactions.toArray(),
         db.categories.toArray(),
         db.recurringRules.toArray(),
@@ -605,15 +713,18 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         db.accounts.toArray(),
         db.balanceSnapshots.toArray(),
         db.transfers.toArray(),
+        db.budgets.toArray(),
+        db.cardBenefits.toArray(),
+        db.savingGoals.toArray(),
       ])
       return buildBackup(
-        { transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers },
+        { transactions, categories, recurringRules, inboxItems, merchantRules, accounts, balanceSnapshots, transfers, budgets, cardBenefits, savingGoals },
         clock(),
       )
     },
 
     async importBackup(b: Backup): Promise<ImportSummary> {
-      const tables = [...allTables, db.recurringRules]
+      const tables = [...allTables, db.recurringRules, db.budgets, db.cardBenefits, db.savingGoals]
       return db.transaction('rw', tables, async () => {
         const apply = async <T extends { id: string; updatedAt: number }>(
           kind: SyncKind,
@@ -629,6 +740,9 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         await apply<Account>('accounts', db.accounts, b.accounts)
         await apply<BalanceSnapshot>('balanceSnapshots', db.balanceSnapshots, b.balanceSnapshots)
         await apply<Transfer>('transfers', db.transfers, b.transfers)
+        await apply<Budget>('budgets', db.budgets, b.budgets)
+        await apply<CardBenefit>('cardBenefits', db.cardBenefits, b.cardBenefits)
+        await apply<SavingGoal>('savingGoals', db.savingGoals, b.savingGoals)
         const by = await createdBy()
         return {
           transactions: await apply<Transaction>(

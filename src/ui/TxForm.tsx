@@ -3,7 +3,7 @@ import { isIsoDate, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
 import { frequentInputs, type FrequentInput } from '../domain/suggest'
 import type { Transaction, TxType } from '../domain/types'
-import { useCategories, useRecentTransactions, useVisibleCategories } from './hooks'
+import { useAccounts, useCategories, useRecentTransactions, useVisibleCategories } from './hooks'
 import { repo } from './repo'
 
 interface Props {
@@ -18,9 +18,13 @@ export function TxForm({ editing, onDone }: Props) {
   const [date, setDate] = useState(editing?.date ?? today())
   const [categoryId, setCategoryId] = useState(editing?.categoryId ?? '')
   const [memo, setMemo] = useState(editing?.memo ?? '')
+  const [accountId, setAccountId] = useState(editing?.accountId ?? '')
   const [flash, setFlash] = useState('')
   const amountRef = useRef<HTMLInputElement>(null)
   const categories = useVisibleCategories(type)
+  // 銀行などの口座は明細の取り込みで決まる。手で選べるのはカードだけにし、決まっている口座は表示を保つ
+  const payable = useAccounts().filter((a) => a.kind === 'card' || a.id === editing?.accountId)
+  const showAccount = payable.length > 0 && type === 'expense'
 
   // 選択中カテゴリが区分に合わない場合は先頭を採用 (編集中の非表示カテゴリは維持)
   const effectiveCat =
@@ -42,7 +46,7 @@ export function TxForm({ editing, onDone }: Props) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!valid) return
-    const input = { type, amount, date, categoryId: effectiveCat, memo: memo.trim() }
+    const input = { type, amount, date, categoryId: effectiveCat, memo: memo.trim(), ...(showAccount && { accountId: payable.some((a) => a.id === accountId) ? accountId : null }) }
     if (editing) {
       await repo.updateTransaction(editing.id, input)
       onDone?.()
@@ -109,6 +113,16 @@ export function TxForm({ editing, onDone }: Props) {
           </button>
         ))}
       </fieldset>
+
+      {showAccount && (
+        <label>
+          <span>支払いに使ったカード</span>
+          <select value={payable.some((a) => a.id === accountId) ? accountId : ''} onChange={(e) => setAccountId(e.target.value)}>
+            <option value="">指定なし</option>
+            {payable.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </label>
+      )}
 
       <label>
         <span>日付</span>

@@ -19,7 +19,7 @@ export interface Transaction {
   deletedAt: number | null
   /** カテゴリが推定のままで、ユーザーがまだ確認していない */
   unconfirmed?: boolean
-  /** 明細 CSV から分かった口座 */
+  /** 支払いに使った口座。明細 CSV、カードに対応付けた通知、または手入力で決まる */
   accountId?: string
   /** 入力した人。共有していない端末の記録と、定期取引には付かない */
   createdBy?: string
@@ -46,6 +46,8 @@ export interface RecurringRule {
   active: boolean
   /** 最後に取引を生成した月 (YYYY-MM)。未生成は null */
   lastGenerated: YearMonth | null
+  /** 支払いに使うカード */
+  accountId?: string
   updatedAt: number
   deletedAt: number | null
 }
@@ -118,6 +120,26 @@ export interface StatementFormat {
   columns: StatementColumns
 }
 
+/** カードごとの設定。カード番号は持たない */
+export interface CardSettings {
+  /** 1〜31。その日がない月は末日になるため、31 は末日締めを表す。未登録は null */
+  closingDay: number | null
+  paymentDay: number | null
+  /** 締め日の何か月後に支払うか */
+  paymentMonthOffset: 0 | 1 | 2
+  /** 円。無料は 0 */
+  annualFee: number
+  /** 年会費の対象期間が始まる月 (1〜12) */
+  feeMonth: number
+  /** ポイント還元率。0.01% 単位の整数 (0.5% は 50) */
+  pointRateBp: number
+  /** 決済額の目標。期間の両端を含む */
+  target: { amount: number; from: IsoDate; to: IsoDate } | null
+  /** このカードの利用通知が届く経路。同じ経路を 2 枚以上には割り当てない */
+  noticeSource: CardNoticeSource | null
+}
+export type CardNoticeSource = Extract<InboxSource, 'smbc-vpass-notice'>
+
 /** 自分の口座。口座番号、ID、パスワードは持たない */
 export interface Account {
   id: string
@@ -127,6 +149,8 @@ export interface Account {
   format: StatementFormat | null
   /** 最後に CSV を取り込んだ日 */
   lastImportedOn: IsoDate | null
+  /** kind が card のときだけ持つ */
+  card?: CardSettings
   updatedAt: number
   deletedAt: number | null
 }
@@ -154,6 +178,37 @@ export interface Transfer {
   /** 取り込んだ CSV の口座 */
   sourceAccountId: string
   memo: string
+  updatedAt: number
+  deletedAt: number | null
+}
+
+/** 月の予算。次の変更まで、以降の月にも適用する */
+export interface Budget {
+  /** fromMonth から決定的に作る */
+  id: string
+  fromMonth: YearMonth
+  /** 円。0 は予算なし */
+  amount: number
+  updatedAt: number
+}
+
+/** 使ったカード特典 */
+export interface CardBenefit {
+  id: string
+  accountId: string
+  date: IsoDate
+  name: string
+  /** 円に換算した額 */
+  value: number
+  updatedAt: number
+  deletedAt: number | null
+}
+
+export interface SavingGoal {
+  id: string
+  name: string
+  targetAmount: number
+  currentAmount: number
   updatedAt: number
   deletedAt: number | null
 }

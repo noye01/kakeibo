@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { startNoticeIngestion } from './native'
 import { sharing, startSync } from './sync/client'
 import { AccountsScreen } from './ui/AccountsScreen'
+import { HomeScreen } from './ui/HomeScreen'
 import { HistoryScreen } from './ui/HistoryScreen'
 import { useInbox } from './ui/hooks'
 import { InboxPanel } from './ui/InboxPanel'
@@ -20,16 +21,20 @@ const icon = (d: string) => (
 )
 
 const TABS = [
-  { id: 'input', label: '入力', icon: icon('M12 5v14M5 12h14') },
+  { id: 'home', label: 'ホーム', icon: icon('M4 11l8-7 8 7v9h-5v-6H9v6H4z') },
   { id: 'history', label: '履歴', icon: icon('M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01') },
-  { id: 'report', label: 'レポート', icon: icon('M4 20V10M10 20V4M16 20v-7M22 20H2') },
+  { id: 'input', label: '入力', icon: icon('M12 5v14M5 12h14') },
   { id: 'accounts', label: '口座', icon: icon('M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18') },
-  { id: 'settings', label: '設定', icon: icon('M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4') },
+  { id: 'report', label: 'レポート', icon: icon('M4 20V10M10 20V4M16 20v-7M22 20H2') },
 ] as const
 type TabId = (typeof TABS)[number]['id']
+/** 設定は下部のタブに置かず、ホームから開く */
+type ScreenId = TabId | 'settings'
 
 export default function App() {
-  const [tab, setTab] = useState<TabId>('input')
+  const [tab, setTab] = useState<ScreenId>('home')
+  /** 詳細を表示しているカード */
+  const [cardId, setCardId] = useState<string | null>(null)
 
   useEffect(() => {
     const stops = [startSync(), startNoticeIngestion(repo)]
@@ -39,12 +44,28 @@ export default function App() {
   const inbox = useInbox()
   const todo = inbox.unconfirmed.length + inbox.pending.length
 
+  const open = (screen: ScreenId, card: string | null = null) => {
+    setTab(screen)
+    setCardId(card)
+    window.scrollTo(0, 0)
+  }
+
   return (
     <div className="app">
       <main>
         {sharing && <SyncBar />}
         {sharing && <PairCard />}
         {sharing && <PushPrompt />}
+        {tab === 'home' && (
+          <HomeScreen
+            todo={todo}
+            onOpenInbox={() => open('input')}
+            onOpenSettings={() => open('settings')}
+            onOpenAccounts={() => open('accounts')}
+            onOpenCard={(id) => open('accounts', id)}
+            onOpenHistory={() => open('history')}
+          />
+        )}
         {tab === 'input' && (
           <section>
             <InboxPanel {...inbox} />
@@ -54,12 +75,12 @@ export default function App() {
         )}
         {tab === 'history' && <HistoryScreen />}
         {tab === 'report' && <ReportScreen />}
-        {tab === 'accounts' && <AccountsScreen />}
-        {tab === 'settings' && <SettingsScreen />}
+        {tab === 'accounts' && <AccountsScreen cardId={cardId} onOpenCard={(id) => open('accounts', id)} />}
+        {tab === 'settings' && <SettingsScreen onBack={() => open('home')} />}
       </main>
       <nav className="tabbar" aria-label="画面切替">
         {TABS.map((t) => (
-          <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+          <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} className={t.id === 'input' ? 'input-tab' : undefined} onClick={() => open(t.id)}>
             {t.icon}
             {t.label}
             {t.id === 'input' && todo > 0 && <span className="badge" aria-label={`確認待ち ${todo} 件`}>{todo}</span>}

@@ -6,8 +6,9 @@ import { formatYen, parseAmount } from '../domain/money'
 import type { Category, TxType } from '../domain/types'
 import { native } from '../native'
 import { sharing } from '../sync/client'
-import { useCategories, useRecurringRules } from './hooks'
+import { useCards, useCategories, useRecurringRules } from './hooks'
 import { repo } from './repo'
+import { ScreenHead } from './ScreenHead'
 import { SharingSection } from './SharingSection'
 import { requestPersistentStorage } from './storage'
 
@@ -24,9 +25,10 @@ const download = (filename: string, content: string, type: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({ onBack }: { onBack: () => void }) {
   return (
     <section>
+      <ScreenHead title="設定" onBack={onBack} />
       {sharing && <SharingSection />}
       {native && <AutoRecordSection />}
       <BackupSection />
@@ -191,6 +193,8 @@ function CategorySection({ type }: { type: TxType }) {
 
 function RecurringSection() {
   const rules = useRecurringRules()
+  const cards = useCards()
+  const [accountId, setAccountId] = useState('')
   const categories = useCategories()
   const names = new Map(categories.map((c) => [c.id, c.name]))
   const [type, setType] = useState<TxType>('expense')
@@ -208,6 +212,7 @@ function RecurringSection() {
     const passed = Number(today().slice(8)) >= day
     await repo.saveRecurringRule({
       type, dayOfMonth: day, amount, categoryId: effectiveCat, memo: memo.trim(), active: true,
+      ...(accountId && type === 'expense' && { accountId }),
       lastGenerated: passed ? currentYearMonth() : null,
     })
     await repo.applyRecurring(today())
@@ -224,6 +229,15 @@ function RecurringSection() {
             <span>毎月 {r.dayOfMonth} 日</span>
             <span>{names.get(r.categoryId) ?? '(未分類)'} {r.memo}</span>
             <span className={`amt ${r.type}`}>{formatYen(r.amount)}</span>
+            {cards.length > 0 && r.type === 'expense' && (
+              <select
+                className="rule-card" aria-label={`${r.memo || names.get(r.categoryId) || ''}の支払いに使うカード`} value={cards.some((c) => c.id === r.accountId) ? r.accountId : ''}
+                onChange={(e) => { const { accountId: _, ...rest } = r; repo.saveRecurringRule({ ...rest, ...(e.target.value && { accountId: e.target.value }) }) }}
+              >
+                <option value="">カードの指定なし</option>
+                {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            )}
             <button type="button" onClick={() => repo.saveRecurringRule({ ...r, active: !r.active })}>
               {r.active ? '停止' : '再開'}
             </button>
@@ -244,6 +258,12 @@ function RecurringSection() {
         </select>
         <input inputMode="numeric" placeholder="金額" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
         <input placeholder="メモ (例: 家賃)" value={memo} onChange={(e) => setMemo(e.target.value)} />
+        {cards.length > 0 && type === 'expense' && (
+          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="支払いに使うカード">
+            <option value="">カードの指定なし</option>
+            {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        )}
         <button type="button" onClick={add} disabled={amount === null || !effectiveCat}>追加</button>
       </div>
       <p className="note">指定日を過ぎた月の取引はアプリ起動時に自動登録されます。</p>

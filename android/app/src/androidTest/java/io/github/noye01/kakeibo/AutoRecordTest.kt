@@ -48,7 +48,7 @@ class AutoRecordTest {
     @Test
     fun 画面を開いている間に届いた決済通知をすぐに登録する() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            waitUntil("画面が表示されない") { pageText(scenario).contains("記録する") }
+            waitUntil("画面が表示されない") { pageText(scenario).contains("最近の記録") }
             store.add(PAYPAY, "取引が完了しました", "金額：567円\n店舗名：即時ストア\n取引番号：T${System.nanoTime()}", now())
             PaymentNoticeService.onStored!!.invoke()
             waitUntil("画面に反映されない") { pageText(scenario).contains("即時ストア") }
