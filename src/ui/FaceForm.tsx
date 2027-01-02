@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '../domain/types'
-import { FACE_IDS, faceBackground, FACES, faceId, type FaceId } from './faces'
+import { loadBundledFaces } from './bundledFaces'
+import { type BundledFace, FACE_IDS, faceBackground, FACES, faceId, type FaceId } from './faces'
 import { Form } from './fields'
 import { Face } from './method'
 import { repo } from './repo'
@@ -19,6 +20,8 @@ export function FaceForm({ account, close }: { account: Account; close: () => vo
   const [photo, setPhoto] = useState(account.photo)
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null)
   const [failed, setFailed] = useState(false)
+  const [bundled, setBundled] = useState<readonly BundledFace[]>([])
+  useEffect(() => { void loadBundledFaces().then(setBundled) }, [])
   const input = useRef<HTMLInputElement>(null)
   const crop = useRef<HTMLCanvasElement>(null)
 
@@ -43,6 +46,16 @@ export function FaceForm({ account, close }: { account: Account; close: () => vo
       <input ref={input} type="file" accept="image/*" hidden aria-label="券面の画像" onChange={(e) => { void read(e.target.files?.[0]); e.target.value = '' }} />
       {failed && <p className="error" role="alert">この画像は開けません。別の画像を選んでください。</p>}
       <p className="m">券面の画像か、自分のカードを撮った写真を選びます。番号や氏名が写っていたら「番号を隠す」でなぞって消してください。画像は端末に保存し、共有している場合は自宅の PC と相手の端末にも届きます。</p>
+      {bundled.length > 0 && <>
+        <div className="lab" aria-hidden="true">用意した券面を使う</div>
+        <div className="faces" role="group" aria-label="用意した券面">
+          {bundled.map((b) => (
+            <button key={b.name} type="button" aria-pressed={!bitmap && photo === b.photo} onClick={() => { setPhoto(b.photo); setBitmap(null) }}>
+              <i style={{ background: `center / cover url("${b.photo}")` }} />{b.name}
+            </button>
+          ))}
+        </div>
+      </>}
       <div className="lab" aria-hidden="true">色を使う</div>
       <div className="faces" role="group" aria-label="券面の色">
         {FACE_IDS.map((id) => (

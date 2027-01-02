@@ -77,8 +77,9 @@ jobs:
           arch: x86_64
           target: google_apis
           working-directory: android
-          # 既定の swiftshader_indirect では、この画面の描画中にエミュレーター本体が segfault で落ちる (37.3.10 で確認)
-          emulator-options: -no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
+          # 最新の 37.3.10 は、この画面の描画中に本体が落ちることがある。落ちなかった 36.2.12 に固定する
+          emulator-build: '14214601'
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: ./gradlew --no-daemon connectedDebugAndroidTest
 
   deploy:
