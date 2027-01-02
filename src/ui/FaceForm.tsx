@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account } from '../domain/types'
-import { loadBundledFaces } from './bundledFaces'
-import { type BundledFace, FACE_IDS, faceBackground, FACES, faceId, type FaceId } from './faces'
+import { useBundledFaces } from './bundledFaces'
+import { FACE_IDS, faceBackground, FACES, faceId, type FaceId } from './faces'
 import { Form } from './fields'
 import { Face } from './method'
 import { repo } from './repo'
@@ -20,8 +20,7 @@ export function FaceForm({ account, close }: { account: Account; close: () => vo
   const [photo, setPhoto] = useState(account.photo)
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null)
   const [failed, setFailed] = useState(false)
-  const [bundled, setBundled] = useState<readonly BundledFace[]>([])
-  useEffect(() => { void loadBundledFaces().then(setBundled) }, [])
+  const bundled = useBundledFaces()
   const input = useRef<HTMLInputElement>(null)
   const crop = useRef<HTMLCanvasElement>(null)
 

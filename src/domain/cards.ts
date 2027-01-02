@@ -12,6 +12,9 @@ export const DEFAULT_CARD: CardSettings = {
   noticeSource: null,
 }
 
+/** 締め日や支払日の表示。31 は末日を表す */
+export const formatDay = (day: number): string => (day === 31 ? '末日' : `${day} 日`)
+
 export interface Period {
   from: IsoDate
   to: IsoDate

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { Account, AccountKind } from '../domain/types'
+import type { Account, AccountKind, CardSettings } from '../domain/types'
 
 /** 券面の色。実物の色に近づけたもので、ロゴや絵柄は含めない。色に状態の意味はない */
 export interface FaceLook {
@@ -74,13 +74,40 @@ export interface BundledFace {
   patterns: readonly string[]
   /** 1 枚しかないカード。候補が 2 つ以上あれば、どれか決められないため割り当てない */
   single?: boolean
+  /** まとめて追加できる支払い方法。デビットとクレジットを兼ねるカードは 2 件になる */
+  methods?: readonly PreparedMethod[]
+}
+export interface PreparedMethod {
+  /** 端末ごとに追加しても、同期したときに 1 件にまとまるよう固定にする */
+  id: string
+  name: string
+  kind: 'card' | 'debit'
+  card?: Pick<CardSettings, 'closingDay' | 'paymentDay' | 'paymentMonthOffset'>
+  /** 引き落とし口座の名前に当てはめる正規表現 */
+  link?: string
+}
+
+const fits = (pattern: string, name: string) => new RegExp(pattern, 'i').test(name.normalize('NFKC'))
+
+/** まだ登録していないもの。終了したものは、登録済みとして扱う */
+export const missingMethods = (faces: readonly BundledFace[], accounts: readonly Account[]): Array<PreparedMethod & { photo: string }> =>
+  faces.flatMap((f) =>
+    (f.methods ?? [])
+      .filter((m) => !accounts.some((a) => a.deletedAt === null && (a.id === m.id || (a.kind === m.kind && f.patterns.some((p) => fits(p, a.name))))))
+      .map((m) => ({ ...m, photo: f.photo })),
+  )
+
+/** 引き落とし口座。候補が 1 つに決まらなければ、あとで選んでもらう */
+export const linkFor = (m: PreparedMethod, accounts: readonly Account[]): string | undefined => {
+  const banks = m.link ? accounts.filter((a) => a.kind === 'bank' && a.deletedAt === null && a.endedOn === undefined && fits(m.link!, a.name)) : []
+  return banks.length === 1 ? banks[0]!.id : undefined
 }
 
 /** 券面をまだ選んでいない支払い方法に、名前から画像を決める */
 export const matchFaces = (faces: readonly BundledFace[], accounts: readonly Account[]): ReadonlyArray<readonly [Account, BundledFace]> =>
   faces.flatMap((f) => {
     const living = accounts.filter((a) => a.deletedAt === null && f.kinds.includes(a.kind))
-    const hits = f.patterns.map((p) => living.filter((a) => new RegExp(p, 'i').test(a.name.normalize('NFKC')))).find((x) => x.length > 0) ?? []
+    const hits = f.patterns.map((p) => living.filter((a) => fits(p, a.name))).find((x) => x.length > 0) ?? []
     if (f.single && hits.length > 1) return []
     return hits.filter((a) => !a.face && !a.photo).map((a) => [a, f] as const)
   })

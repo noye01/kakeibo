@@ -11,6 +11,7 @@ import { useAccounts, useData, useRecentTransfers } from './hooks'
 import { Badge, Icon, type IconName } from './icons'
 import { Face, useDue, useMethods } from './method'
 import { AddMethodSheet } from './MethodSheet'
+import { PreparedMethods } from './PreparedMethods'
 import { repo } from './repo'
 import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
@@ -294,7 +295,7 @@ function Cards({ onAdd, onOpenMethod }: { onAdd: () => void; onOpenMethod: (a: A
   const top = (i: number) => i > open ? `calc(${(i - 1) * STEP + GAP}px + ${FACE_HEIGHT})` : `${i * STEP}px`
   return (
     <>
-      {methods.length === 0 ? <Empty text="支払い方法はまだありません" action="支払い方法を追加する" onClick={onAdd} /> : (
+      {methods.length === 0 ? <><PreparedMethods /><Empty text="支払い方法はまだありません" action="支払い方法を追加する" onClick={onAdd} /></> : (
         <div className="wal-box"><div className="wal" style={{ height: `calc(${top(methods.length - 1)} + ${FACE_HEIGHT})` }}>
           {methods.map((a, i) => (
             <Face key={a.id} account={a} pressed={i === open} style={{ translate: `0 ${top(i)}` }} onClick={() => (i === open ? onOpenMethod(a) : setOpenId(a.id))} />
