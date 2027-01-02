@@ -3,9 +3,9 @@ import { cardSubscriptions, DEFAULT_CARD, summarizeCard } from '../domain/cards'
 import { formatMonthDay as monthDay, isIsoDate, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
 import type { Account, CardBenefit, CardSettings } from '../domain/types'
-import { faceProps } from './faces'
 import { useCategoryNames, useData, useRecurringRules } from './hooks'
 import { Meter } from './Meter'
+import { Plate } from './method'
 import { repo } from './repo'
 import { ScreenHead } from './ScreenHead'
 
@@ -15,14 +15,13 @@ export function CardScreen({ account, onBack }: { account: Account; onBack: () =
   const card = account.card ?? DEFAULT_CARD
   const { txs, benefits, transfers } = useData()
   const [editing, setEditing] = useState(account.card === undefined)
-  const look = faceProps(account)
   const s = summarizeCard(account.id, card, txs, benefits, today(), transfers)
   const inYear = benefits.filter((b) => b.accountId === account.id && b.date >= s.year.from && b.date <= s.year.to)
   return (
     <section>
       <ScreenHead title={account.name} onBack={onBack} />
-      <div className={`plastic${look.kind}`} style={look.style}>
-        <strong>{account.name}</strong>
+      <div className="plastic">
+        <Plate account={account} />
         <div>
           <span>今の締め期間の決済額<small>{monthDay(s.period.from)}〜{monthDay(s.period.to)}</small></span>
           <span className="figure">{formatYen(Math.max(0, s.spend))}</span>
