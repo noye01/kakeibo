@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { isActive, isMethod } from '../domain/accounts'
 import { formatYen, parseAmount } from '../domain/money'
 import type { InboxItem, InboxSource, Transaction, TxType } from '../domain/types'
 import { useAccounts, useCategories } from './hooks'
+import { paidWith } from './method'
 import { repo } from './repo'
 
 const SOURCE_LABEL: Record<InboxSource, string> = {
@@ -25,8 +27,11 @@ function CategorySelect({ type, value, onChange }: { type: TxType; value: string
   )
 }
 
-function UnconfirmedRow({ tx }: { tx: Transaction }) {
+function UnconfirmedRow({ tx, cardless }: { tx: Transaction; cardless: boolean }) {
   const { date, type, amount, memo } = tx
+  // 選んだ後も、確認するまでは選び直せるようにする
+  const [asking] = useState(cardless)
+  const methods = useAccounts().filter((a) => isActive(a) && (a.kind === 'bank' || isMethod(a)))
   return (
     <li>
       <div className="inbox-head">
@@ -34,11 +39,19 @@ function UnconfirmedRow({ tx }: { tx: Transaction }) {
         <span className="memo">{memo || '(店名なし)'}</span>
         <span className="amt">{formatYen(amount)}</span>
       </div>
+      {asking && type === 'expense' && (
+        <div className="inbox-actions">
+          <select value={paidWith(tx) ?? ''} onChange={(e) => repo.reviewTransaction(tx.id, { accountId: e.target.value })} aria-label="支払い方法">
+            <option value="" disabled>支払い方法を選ぶ</option>
+            {methods.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        </div>
+      )}
       <div className="inbox-actions">
         <CategorySelect
           type={type}
           value={tx.categoryId}
-          onChange={(categoryId) => repo.updateTransaction(tx.id, { date, type, amount, memo, categoryId })}
+          onChange={(categoryId) => asking ? repo.reviewTransaction(tx.id, { categoryId }) : repo.updateTransaction(tx.id, { date, type, amount, memo, categoryId })}
         />
         <button type="button" onClick={() => repo.confirmTransactions([tx.id])}>OK</button>
       </div>
@@ -97,12 +110,13 @@ function TransferActions({ item }: { item: InboxItem }) {
 
 interface Props {
   unconfirmed: Transaction[]
+  cardless: Set<string>
   pending: InboxItem[]
   merged: InboxItem[]
 }
 
 /** 自動記録のうち、カテゴリや金額の確認が要るもの。なければ何も表示しない */
-export function InboxPanel({ unconfirmed, pending, merged }: Props) {
+export function InboxPanel({ unconfirmed, cardless, pending, merged }: Props) {
   if (unconfirmed.length + pending.length + merged.length === 0) return null
   return (
     <div className="card inbox">
@@ -114,8 +128,8 @@ export function InboxPanel({ unconfirmed, pending, merged }: Props) {
       )}
       {unconfirmed.length > 0 && (
         <>
-          <h4>登録済み・カテゴリ未確認 ({unconfirmed.length} 件)</h4>
-          <ul className="inbox-list">{unconfirmed.map((t) => <UnconfirmedRow key={t.id} tx={t} />)}</ul>
+          <h4>登録済み・未確認 ({unconfirmed.length} 件)</h4>
+          <ul className="inbox-list">{unconfirmed.map((t) => <UnconfirmedRow key={t.id} tx={t} cardless={cardless.has(t.id)} />)}</ul>
           {unconfirmed.length > 1 && (
             <div className="row-actions" style={{ marginTop: 10 }}>
               <button type="button" onClick={() => repo.confirmTransactions(unconfirmed.map((t) => t.id))}>すべて OK</button>

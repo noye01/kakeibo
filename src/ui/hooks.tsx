@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { db, type SyncState } from '../db/db'
-import { accountBalance, type AccountBalance } from '../domain/accounts'
+import { accountBalance, lacksCard, type AccountBalance } from '../domain/accounts'
 import { addDays, currentYearMonth, today } from '../domain/date'
 import { newestFirst } from '../domain/payslip'
 import type {
@@ -33,6 +33,8 @@ interface Data {
 }
 export interface Inbox {
   unconfirmed: Transaction[]
+  /** unconfirmed のうち、カードが決まっていない取引 */
+  cardless: Set<string>
   pending: InboxItem[]
   merged: InboxItem[]
 }
@@ -62,10 +64,12 @@ const RECENT_MERGE_MS = 7 * 86_400_000
 const readInbox = async (): Promise<Inbox> => {
   const accepted = await db.inboxItems.where('status').equals('accepted').toArray()
   const txs = await db.transactions.bulkGet(accepted.flatMap((i) => (i.transactionId ? [i.transactionId] : [])))
+  const byCard = new Set(accepted.filter((i) => lacksCard(i.source, undefined)).map((i) => i.transactionId))
   const byDateDesc = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date)
   const since = Date.now() - RECENT_MERGE_MS
   return {
     unconfirmed: txs.filter((t): t is Transaction => t !== undefined && t.unconfirmed === true && t.deletedAt === null).sort(byDateDesc),
+    cardless: new Set(txs.flatMap((t) => (t && byCard.has(t.id) && !t.accountId ? [t.id] : []))),
     pending: (await db.inboxItems.where('status').equals('pending').toArray()).sort(byDateDesc),
     merged: (await db.inboxItems.where('status').equals('merged').toArray()).filter((i) => i.updatedAt >= since).sort(byDateDesc),
   }

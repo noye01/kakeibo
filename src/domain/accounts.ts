@@ -1,5 +1,6 @@
 import { addDays, addMonths, yearMonthOf } from './date'
-import type { Account, AccountKind, BalanceSnapshot, IsoDate, SavingGoal, Transaction, Transfer, YearMonth } from './types'
+import { merchantKeyOf } from './merchant'
+import type { Account, AccountKind, BalanceSnapshot, InboxItem, IsoDate, SavingGoal, Transaction, Transfer, YearMonth } from './types'
 
 export const KIND_LABEL: Record<AccountKind, string> = {
   bank: '銀行口座', card: 'クレジット', debit: 'デビット', emoney: '残高から支払い', touch: 'タッチ決済', cash: '現金',
@@ -122,6 +123,37 @@ export const monthsToGoal = (g: SavingGoal): number | null => {
   const rest = g.targetAmount - g.currentAmount
   return rest <= 0 ? 0 : g.monthlyAmount ? Math.ceil(rest / g.monthlyAmount) : null
 }
+
+/** カードの名前のうち、同じカードでも表記が分かれる部分を除く */
+const cardKey = (name: string) => merchantKeyOf(name).replace(/SMBC/g, '三井住友').replace(/カード|クレジット|デビット|フレキシブルペイ|VISA|MASTERCARD|JCB|NL|[()/]/g, '')
+const isOlive = (name: string) => /OLIVE|オリーブ/.test(merchantKeyOf(name))
+
+/**
+ * 利用通知のカード名に当たる支払い方法。「Olive シルバー/クレジット」のように、/ の後ろに支払いモードが付くことがある。
+ * 1 つに決められなければ undefined。byRoute は、その通知に対応付けたカードで、名前で決まらないときに使う。
+ */
+export const matchCard = (cardName: string, accounts: readonly Account[], byRoute?: string): string | undefined => {
+  const text = cardName.normalize('NFKC')
+  const olive = isOlive(text)
+  const mode = text.includes('/') ? text.slice(text.lastIndexOf('/') + 1) : text
+  // デビットの文面は実物で確認していない。クレジットと同じ形と想定する
+  const kinds: AccountKind[] =
+    mode.includes('デビット') ? ['debit'] : mode.includes('クレジット') ? ['card'] : !olive ? ['card'] : text.includes('/') ? [] : ['card', 'debit']
+  const usable = accounts.filter((a) => isActive(a) && kinds.includes(a.kind) && isOlive(a.name) === olive)
+  const key = cardKey(text)
+  const unbranded = (k: string) => k.replace('三井住友', '')
+  const fits = usable.filter((a) => {
+    const own = cardKey(a.name)
+    return (own.length >= 2 && key.includes(own)) || (own.startsWith('三井住友') && unbranded(own) !== '' && unbranded(own) === unbranded(key))
+  })
+  const longest = Math.max(...fits.map((a) => cardKey(a.name).length))
+  const best = fits.filter((a) => cardKey(a.name).length === longest)
+  if (best.length === 1) return best[0]!.id
+  return (best.length > 0 ? best : usable).find((a) => a.id === byRoute)?.id
+}
+
+/** カードの通知なのに、どのカードか決まっていない。黙って登録せず、確認を求める */
+export const lacksCard = (source: InboxItem['source'], accountId: string | undefined) => source === 'smbc-vpass-notice' && !accountId
 
 const forwards = (a: Account) => a.kind === 'debit' || a.kind === 'touch' || (a.kind === 'emoney' && a.countOnCharge === true)
 

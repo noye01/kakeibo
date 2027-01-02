@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openMoney, openTab, seed } from './fixture'
+import { household, noOverflow, openMoney, openTab, seed } from './fixture'
 
 const csv = (...lines: string[]) => ({ name: 'meisai.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\r\n')) })
 
@@ -201,4 +201,24 @@ test('残高から支払うものは残高を大きく出し、手で直して�
   await open()
   await expect(face.locator('b')).toHaveText('¥7,300')
   await expect(face.locator('.one')).toHaveText(/^今月の利用額 ¥420、残高の確認は\d+月\d+日$/)
+})
+
+test('カードが決まらなかった支払いは、支払い方法と費目を選んでから確認済みにする', async ({ page }) => {
+  const data = household()
+  const tx = { ...data.transactions[0]!, id: 'loose', amount: 1200, memo: 'Visa加盟店', accountId: undefined, unconfirmed: true }
+  const item = {
+    id: 'i1', source: 'smbc-vpass-notice', sourceKey: 'k', date: tx.date, amount: 1200, type: 'expense', merchant: 'Visa加盟店', suggestedCategoryId: 'cat-other-ex',
+    status: 'accepted', mergedInto: null, transactionId: 'loose', groupId: null, rawText: '', updatedAt: 1,
+  }
+  await seed(page, { ...data, transactions: [tx], inboxItems: [item] } as unknown as Record<string, object[]>)
+  await page.getByRole('button', { name: /^確認待ち 1 件/ }).click()
+  const row = page.locator('.inbox li')
+  await row.getByLabel('支払い方法').selectOption({ label: 'カード B' })
+  await row.getByLabel('カテゴリ').selectOption({ label: '娯楽' })
+  await expect(row.getByLabel('支払い方法')).toHaveValue('m2')
+  expect(await noOverflow(page)).toBe(true)
+  await row.getByRole('button', { name: 'OK' }).click()
+  await expect(page.getByText('確認が要るものはありません')).toBeVisible()
+  await openMoney(page, 'カード')
+  await expect(page.locator('.wal .face', { hasText: 'カード B' }).locator('b')).toHaveText('¥1,200')
 })
