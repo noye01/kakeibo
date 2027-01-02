@@ -93,6 +93,10 @@ describe('決済通知の自動記録', () => {
 
   it('カテゴリの修正を同じ店の未確認分と次回以降に適用する', async () => {
     const repo = createRepository(db, clock)
+    await repo.saveAccount({ kind: 'emoney', name: 'PayPay' })
+    const paypay = (no: string, amount: number, shop: string): RawNotice => ({
+      id: no, packageName: 'jp.ne.paypay.android.app', title: '取引が完了しました', text: `金額:${amount}円\n店舗名:${shop}\n支払い方法:PayPay残高\n取引番号:${no}`, postedAt: at(20),
+    })
     await repo.ingestNotices([paypay('A1', 500, '謎の店 本店'), paypay('A2', 600, '謎の店 駅前店')])
     const first = (await txs()).find((t) => t.amount === 500)!
     await repo.updateTransaction(first.id, { ...input, amount: 500, memo: first.memo, categoryId: 'cat-leisure' })

@@ -4,6 +4,7 @@ import { addDays, daysUntil, formatDay, isIsoDate } from '../domain/date'
 import { formatYen } from '../domain/money'
 import { frequentInputs } from '../domain/suggest'
 import type { TxType } from '../domain/types'
+import { canReadPhoto } from '../ocr/client'
 import { sharing } from '../sync/client'
 import { Form } from './fields'
 import { useAccounts, useCategories, useData, useRecentTransactions, useVisibleCategories } from './hooks'
@@ -20,7 +21,7 @@ const MAX_FREQUENT = 4
 const NO_METHOD = ''
 
 /** 金額、費目、支払い方法を選んで記録する。途中でやめたら何も残さない */
-export function RecordScreen({ onDone, onPayslip }: { onDone: () => void; onPayslip: () => void }) {
+export function RecordScreen({ onDone, onPayslip, onShot }: { onDone: () => void; onPayslip: () => void; onShot: (file: File) => void }) {
   const { today } = useData()
   const [type, setType] = useState<TxType>('expense')
   const [digits, setDigits] = useState('')
@@ -90,6 +91,12 @@ export function RecordScreen({ onDone, onPayslip }: { onDone: () => void; onPays
         }}
       />
       {sharing && type === 'income' && <button type="button" className="ghost" onClick={onPayslip}>給与明細を入れる</button>}
+      {canReadPhoto && type === 'expense' && (
+        <label className="ghost file">
+          PayPay の画面から入れる
+          <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onShot(f) }} />
+        </label>
+      )}
       <div className="cats" role="group" aria-label="費目">
         {categories.map((c) => (
           <button key={c.id} type="button" aria-pressed={c === category} onClick={() => setCategoryId(c.id)}>

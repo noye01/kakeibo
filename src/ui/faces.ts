@@ -78,20 +78,22 @@ export interface PreparedMethod {
   /** 端末ごとに追加しても、同期したときに 1 件にまとまるよう固定にする */
   id: string
   name: string
-  kind: 'card' | 'debit'
+  kind: 'card' | 'debit' | 'emoney'
+  /** 券面の画像を使わない。残高型は、同じ会社のカードと見分けられるようにする */
+  plain?: boolean
   card?: Pick<CardSettings, 'closingDay' | 'paymentDay' | 'paymentMonthOffset'>
-  /** 引き落とし口座の名前に当てはめる正規表現 */
+  /** 引き落とし口座かチャージ元の名前に当てはめる正規表現 */
   link?: string
 }
 
 const fits = (pattern: string, name: string) => new RegExp(pattern, 'i').test(name.normalize('NFKC'))
 
 /** まだ登録していないもの。終了したものは、登録済みとして扱う */
-export const missingMethods = (faces: readonly BundledFace[], accounts: readonly Account[]): Array<PreparedMethod & { photo: string }> =>
+export const missingMethods = (faces: readonly BundledFace[], accounts: readonly Account[]): Array<PreparedMethod & { photo?: string }> =>
   faces.flatMap((f) =>
     (f.methods ?? [])
       .filter((m) => !accounts.some((a) => a.deletedAt === null && (a.id === m.id || (a.kind === m.kind && f.patterns.some((p) => fits(p, a.name))))))
-      .map((m) => ({ ...m, photo: f.photo })),
+      .map((m) => ({ ...m, photo: m.plain ? undefined : f.photo })),
   )
 
 /** 引き落とし口座。候補が 1 つに決まらなければ、あとで選んでもらう */

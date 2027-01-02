@@ -5,9 +5,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 /** 画面側 (src/native.ts) に公開する機能。呼び出しは WebView の専用スレッドで行われる */
@@ -63,6 +65,25 @@ class NativeBridge(private val webView: AppWebView, private val host: Host) {
     fun takePairingLink(): String = synchronized(Companion) { pairingLink.also { pairingLink = "" } }
 
     @JavascriptInterface
+    fun takeSharedImage(): String {
+        val uri = synchronized(Companion) { sharedImage.also { sharedImage = null } } ?: return ""
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > MAX_IMAGE_BYTES) return ""
+                }
+                out.toByteArray()
+            }
+        }.getOrNull() ?: return ""
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    @JavascriptInterface
     fun backgroundDone() = onMain { host.onBackgroundDone() }
 
     private fun open(intent: Intent) = onMain { host.openSettings(intent) }
@@ -82,6 +103,12 @@ class NativeBridge(private val webView: AppWebView, private val host: Host) {
 
         /** 画面側がまだ受け取っていない登録用の URL */
         private var pairingLink = ""
+
+        /** 画面側がまだ受け取っていない、共有された画像 */
+        private var sharedImage: Uri? = null
+        private const val MAX_IMAGE_BYTES = 20 * 1024 * 1024
+
+        fun offerImage(uri: Uri) = synchronized(this) { sharedImage = uri }
 
         fun offerPairingLink(link: String) = synchronized(this) { pairingLink = link }
     }

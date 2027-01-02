@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Account, Transaction } from './domain/types'
-import { startNoticeIngestion } from './native'
+import { startNoticeIngestion, takeSharedImage } from './native'
 import { sharing, startSync } from './sync/client'
 import { useBack } from './ui/back'
 import { CardScreen } from './ui/CardScreen'
@@ -12,6 +12,7 @@ import { MethodSheet } from './ui/MethodSheet'
 import { MoneyScreen, type MoneyTab } from './ui/MoneyScreen'
 import { NavBar } from './ui/NavBar'
 import { PairCard } from './ui/PairCard'
+import { PayPaySheet } from './ui/PayPaySheet'
 import { PayslipScreen } from './ui/PayslipScreen'
 import { PushPrompt } from './ui/PushRow'
 import { RecordScreen } from './ui/RecordScreen'
@@ -51,6 +52,19 @@ function Screens() {
   const [editing, setEditing] = useState<Transaction | null>(null)
   const { inbox } = useData()
 
+  /** PayPay の画面の画像。続けて渡されたら、新しいほうを読み直す */
+  const [shot, setShot] = useState<{ file: File; key: number } | null>(null)
+  const openShot = (file: File) => setShot((s) => ({ file, key: (s?.key ?? 0) + 1 }))
+  useEffect(() => {
+    const take = () => {
+      const file = takeSharedImage()
+      if (file) openShot(file)
+    }
+    take()
+    window.addEventListener('kakeibo:share', take)
+    return () => window.removeEventListener('kakeibo:share', take)
+  }, [])
+
   // ホームとお金は、戻ったときに前の位置から見られるようにする
   const scroll = useRef({ home: 0, money: 0 })
   const open = (next: Screen) => {
@@ -88,7 +102,7 @@ function Screens() {
           onEdit={setEditing}
         />
         <MoneyScreen visible={screen.id === 'money'} tab={moneyTab} onTab={setMoneyTab} onOpenPayslips={() => open({ id: 'payslip', start: 'list' })} onOpenMethod={(a: Account) => setMethod(a.id)} />
-        {screen.id === 'record' && <RecordScreen onDone={home} onPayslip={() => open({ id: 'payslip', start: 'new' })} />}
+        {screen.id === 'record' && <RecordScreen onDone={home} onShot={openShot} onPayslip={() => open({ id: 'payslip', start: 'new' })} />}
         {screen.id === 'payslip' && <PayslipScreen start={screen.start} onBack={back} />}
         {screen.id === 'history' && <HistoryScreen onBack={back} onEdit={setEditing} />}
         {screen.id === 'report' && <ReportScreen initial={screen.month} onBack={back} />}
@@ -104,6 +118,7 @@ function Screens() {
       </main>
       <NavBar active={base} adding={screen.id === 'record'} onSelect={(id) => open({ id })} onAdd={() => (screen.id === 'record' ? back() : open({ id: 'record' }))} />
       {method && <MethodSheet key={method} id={method} onClose={() => setMethod(null)} onOpenCard={(accountId) => open({ id: 'card', accountId })} />}
+      {shot && <PayPaySheet key={shot.key} file={shot.file} onClose={() => setShot(null)} />}
       {editing && <TxSheet key={editing.id} tx={editing} onClose={() => setEditing(null)} />}
     </>
   )

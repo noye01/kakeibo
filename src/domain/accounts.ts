@@ -152,8 +152,8 @@ export const matchCard = (cardName: string, accounts: readonly Account[], byRout
   return (best.length > 0 ? best : usable).find((a) => a.id === byRoute)?.id
 }
 
-/** カードの通知なのに、どのカードか決まっていない。黙って登録せず、確認を求める */
-export const lacksCard = (source: InboxItem['source'], accountId: string | undefined) => source === 'smbc-vpass-notice' && !accountId
+/** カードや PayPay の通知なのに、何から払ったか決まっていない。黙って登録せず、確認を求める */
+export const lacksCard = (source: InboxItem['source'], accountId: string | undefined) => (source === 'smbc-vpass-notice' || source === 'paypay-notice') && !accountId
 
 const forwards = (a: Account) => a.kind === 'debit' || a.kind === 'touch' || (a.kind === 'emoney' && a.countOnCharge === true)
 
