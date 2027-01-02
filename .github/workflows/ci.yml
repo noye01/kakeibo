@@ -28,7 +28,7 @@ jobs:
       - run: npm run build:server
       - run: npx playwright install --with-deps chromium webkit
       - name: E2E (iPhone は WebKit、デスクトップは Chromium)
-        run: npx playwright test e2e/zz-diag.spec.ts --project iphone --repeat-each 60 --trace off
+        run: npm run test:e2e
         env:
           E2E_WEBKIT: '1'
       - name: Pages 用の成果物を保存
@@ -38,7 +38,6 @@ jobs:
           path: dist
 
   android:
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
