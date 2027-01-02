@@ -149,11 +149,11 @@ summary { text-decoration: underline rgb(255 255 255 / 0.4); text-underline-offs
 .mid .figure.r { font-size: 30px; }
 .mid .figure.s { font-size: 25px; }
 .state { justify-self: center; margin-top: 8px; padding: 3px 12px; border-radius: 14px; font-size: 13px; font-weight: 700; color: var(--state); background: color-mix(in srgb, var(--state) 16%, transparent); }
-.cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 16px; }
+.cats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px 2px; margin-top: 16px; }
 .cats button { min-height: 66px; text-align: center; font-size: 13px; color: var(--muted); border-radius: 16px; padding: 6px 0; transition: background 0.2s; }
 .cats button > span:not(.dot) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
 .cats button[aria-pressed='true'] { background: rgb(255 255 255 / 0.12); color: var(--text); font-weight: 600; }
-.cats button > .n { color: var(--text); font-weight: 600; padding: 0; letter-spacing: -0.03em; font-size: clamp(12px, 3.5vw, 13px); }
+.cats button > .n { color: var(--text); font-weight: 600; padding: 0; margin: 0 -2px; letter-spacing: -0.04em; font-size: clamp(12px, 3.5vw, 13px); }
 .dot { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; margin: 0 auto 4px; background: var(--fill); color: var(--text); }
 .pace { text-align: center; margin-top: 6px; }
 .week { display: grid; grid-template-columns: repeat(7, 1fr); margin: 12px -4px 0; }

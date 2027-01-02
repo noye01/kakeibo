@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { summarizeMonth } from '../domain/aggregate'
 import { totalAssets } from '../domain/accounts'
 import { budgetFor, budgetState, dailyExpenses, type BudgetState } from '../domain/budget'
@@ -109,7 +109,8 @@ const ROLL_MS = 600
 function Roll({ value, className }: { value: number; className?: string }) {
   const ref = useRef<HTMLElement>(null)
   const shown = useRef(value)
-  useEffect(() => {
+  // 描く前に入れる。後から入れると、最初の 1 コマが空になる
+  useLayoutEffect(() => {
     const el = ref.current!
     const from = shown.current
     shown.current = value
