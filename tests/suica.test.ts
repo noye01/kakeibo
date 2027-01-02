@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KakeiboDB } from '../src/db/db'
 import { createRepository } from '../src/db/repository'
 import { accountBalance } from '../src/domain/accounts'
+import { DEFAULT_CARD } from '../src/domain/cards'
 import { parseSuicaNotice, type RawNotice } from '../src/domain/notice'
 
 const OSAIFU = 'com.felicanetworks.mfm.main'
@@ -93,12 +94,62 @@ describe('モバイル Suica の取り込み', () => {
 
   it('カードの通知のチャージは、順序にかかわらず 1 件の振替にする', async () => {
     const card = await repo.saveAccount({ kind: 'card', name: 'テストカード' })
-    await repo.saveCard(card, { ...(await import('../src/domain/cards')).DEFAULT_CARD, noticeSource: 'smbc-vpass-notice' })
+    await repo.saveCard(card, { ...DEFAULT_CARD, noticeSource: 'smbc-vpass-notice' })
     await repo.ingestNotices([enter(300, at(9))])
     await repo.ingestNotices([vpass(3000, 'モバイルSuica', at(10)), enter(3300, at(11)), enter(5300, at(12)), vpass(2000, 'モバイルSuica', at(12, 1))])
     expect((await transfers()).map((t) => [t.amount, t.fromAccountId]).sort()).toEqual([[2000, card], [3000, card]])
     expect(await txs()).toEqual([])
     expect(await balance()).toBe(5300)
+  })
+
+  const addCard = async () => {
+    const card = await repo.saveAccount({ kind: 'card', name: 'テストカード' })
+    await repo.saveCard(card, { ...DEFAULT_CARD, noticeSource: 'smbc-vpass-notice' })
+    return card
+  }
+  const charges = async () => (await transfers()).map((t) => [t.amount, t.fromAccountId]).sort()
+
+  it('Suica の通知より先にカードの通知が届いても、チャージを支出にしない', async () => {
+    const card = await addCard()
+    await repo.ingestNotices([vpass(3000, 'モバイルSuica', at(9))])
+    await repo.ingestNotices([enter(3500, at(10)), pay(200, 3300, at(10, 30))])
+    expect(await charges()).toEqual([[3000, card]])
+    expect((await txs()).map((t) => t.amount)).toEqual([200])
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
+  })
+
+  it('2 回分のチャージのうち、カードの通知がない分だけを残高の増加から補う', async () => {
+    const card = await addCard()
+    await repo.ingestNotices([pay(200, 500, at(9))])
+    await repo.ingestNotices([vpass(3000, 'モバイルSuica', at(10))])
+    await repo.ingestNotices([enter(6500, at(11))])
+    expect(await charges()).toEqual([[3000, bank], [3000, card]].sort())
+    expect(await balance()).toBe(6500)
+  })
+
+  it('合計で記録したチャージは、遅れて届いたカードの通知で 1 回ずつに分ける', async () => {
+    const card = await addCard()
+    await repo.ingestNotices([pay(200, 500, at(9)), enter(5500, at(11))])
+    expect(await charges()).toEqual([[5000, bank]])
+    await repo.ingestNotices([vpass(3000, 'モバイルSuica', at(11, 5))])
+    expect(await charges()).toEqual([[2000, bank], [3000, card]])
+    await repo.ingestNotices([vpass(2000, 'モバイルSuica', at(11, 6)), pay(200, 5300, at(11, 30))])
+    expect(await charges()).toEqual([[2000, card], [3000, card]])
+    expect(await balance()).toBe(5300)
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
+  })
+
+  it('何日も後に気付いたチャージも、カードの明細と 1 件にまとめる', async () => {
+    const card = await repo.saveAccount({ kind: 'card', name: 'テストカード' })
+    await repo.ingestNotices([enter(500, at(9)), enter(6500, at(9, 0, 20))])
+    const statement = {
+      rows: ['2027-02-10', '2027-02-11'].map((date) => ({ date, description: 'モバイルSuica', direction: 'out' as const, amount: 3000, balance: null })), unreadable: 0,
+    }
+    const format = { headerKey: 'k', columns: { date: 0, description: 1, out: 2, in: null, signed: null, balance: null } }
+    expect(await repo.importStatement(card, statement, format, '2027-02-28')).toMatchObject({ transfers: 2, accepted: 0 })
+    expect(await charges()).toEqual([[3000, card], [3000, card]])
+    expect(await txs()).toEqual([])
+    expect(await balance()).toBe(6500)
   })
 
   it('同じ金額の別の支払いとまとめない', async () => {
