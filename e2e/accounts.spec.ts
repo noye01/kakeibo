@@ -76,6 +76,8 @@ test('券面を、近い色か実物の画像に変える', async ({ page }) => 
   await expect.poll(ends).toEqual(['0,0,255', '255,0,0'])
   // 左右の色をまたいで囲むと、中は混ざった色になる。写真を動かしても、隠した所は付いてくる
   await page.getByRole('button', { name: '番号を隠す' }).click()
+  // ボタンを押すときの自動スクロールで画像が画面の外に出ると、なぞる操作が届かない
+  await crop.scrollIntoViewIfNeeded()
   const box = (await crop.boundingBox())!
   const middle = () => crop.evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(320, 200, 1, 1).data.slice(0, 3)])
   await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3)
