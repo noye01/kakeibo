@@ -34,6 +34,10 @@ const SOURCE_BY_PACKAGE: Record<string, InboxSource> = {
   'jp.co.smbc.direct': 'smbc-bank-notice',
 }
 
+/** デビットの利用は Vpass の通知の対象外で、メールだけが必ず届く。Android 側の DebitMail.kt が、このメールの通知だけを保存する */
+const OUTLOOK = 'com.microsoft.office.outlook'
+const DEBIT_MAIL_SENDER = 'smbc-debit@smbc-card.com'
+
 /** おサイフケータイ アプリ。モバイル Suica の入出場と支払いを通知する */
 const OSAIFU = 'com.felicanetworks.mfm.main'
 
@@ -104,11 +108,39 @@ const parseDate = (text: string, postedAt: number): IsoDate => {
   return Number.isNaN(Date.parse(date)) ? posted : date
 }
 
+/** 「◇項目：値」を並べたデビットの利用のメール。通知では途中で切れることがある */
+const parseDebitMail = (n: RawNotice): ParsedNotice | null => {
+  if (n.title.trim().toLowerCase() !== DEBIT_MAIL_SENDER) return null
+  // 注意書きには、支払いの判定を誤らせる語が含まれうる
+  const [head = '', ...fields] = n.text.normalize('NFKC').split('※')[0]!.split('◇')
+  const items = new Map(fields.map((f) => {
+    const [label = '', ...value] = f.split(':')
+    return [label.trim(), value.join(':').replace(/\s+/g, ' ').trim()] as const
+  }))
+  const used = items.get('利用日')
+  if (!used || NOT_SPENDING.test(head)) return null
+  const merchant = items.get('利用先') ?? ''
+  const date = parseDate(`利用日:${used}`, n.postedAt)
+  // 後ろの項目は切れることがあるため、利用日時だけで同じ支払いかを決める
+  const time = /\d{1,2}:\d{2}:\d{2}/.exec(used)?.[0]
+  return {
+    source: 'smbc-debit-mail',
+    sourceKey: `${date} ${time ?? n.postedAt}`,
+    date,
+    amount: toAmount(/^[¥¥]?\s*([\d,]+)\s*円/.exec(items.get('利用金額') ?? '')?.[1]),
+    merchant,
+    cardName: /olive/i.test(head) ? 'Olive/デビット' : '三井住友/デビット',
+    paySource: null,
+    rawText: n.text.trim(),
+  }
+}
+
 /**
  * 決済通知を解析する。支払いの通知でなければ null。
  * 支払いらしいが金額を特定できないものは amount を null にして返し、呼び出し側で確認待ちにする。
  */
 export const parseNotice = (n: RawNotice): ParsedNotice | null => {
+  if (n.packageName === OUTLOOK) return parseDebitMail(n)
   const source = SOURCE_BY_PACKAGE[n.packageName]
   if (!source) return null
   const text = `${n.title}\n${n.text}`.normalize('NFKC').replace(/\r\n?/g, '\n')

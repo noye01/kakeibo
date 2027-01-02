@@ -59,6 +59,23 @@ describe('parseNotice', () => {
     expect(parseNotice(notice({ text: '支払いが完了しました。100円クーポンをプレゼント' }))?.amount).toBeNull()
   })
 
+  // 形は実機で確認したもの。値は架空
+  const mail = (text: string, title = 'smbc-debit@smbc-card.com') => parseNotice(notice({ packageName: 'com.microsoft.office.outlook', title, text }))
+  const head = 'いつもＯｌｉｖｅフレキシブルペイをご利用頂きありがとうございます。 お客様のカードご利用内容（デビットモード）をお知らせいたします。 '
+
+  it('デビットの利用のメール: 途中で切れても同じ支払いとして扱う', () => {
+    const items = '◇利用日 ：2026/12/18 09:10:11 ◇利用先 ：iDデビット ◇利用金額：1,500円'
+    const full = mail(`${head}${items} ◇承認番号：000000 ※返金や取消の注意書き`)
+    expect(full).toMatchObject({ source: 'smbc-debit-mail', date: '2026-12-18', amount: 1500, merchant: 'iDデビット', cardName: 'Olive/デビット' })
+    expect(mail(head + items)?.sourceKey).toBe(full?.sourceKey)
+    expect(mail(`${head}◇利用日 ：2026/12/18 09:10:11 ◇利用先 ：iDデ`)).toMatchObject({ sourceKey: full?.sourceKey, amount: null })
+  })
+
+  it('Outlook のほかのメールは使わない', () => {
+    expect(mail(`${head}◇利用日 ：2026/12/18 09:10:11 ◇利用金額：1,500円`, '友人')).toBeNull()
+    expect(mail('利用金額:1,500円 のお支払いが完了しました')).toBeNull()
+  })
+
   it('対象外のアプリは無視する', () => {
     expect(parseNotice(notice({ packageName: 'com.example', text: '金額:100円 支払いが完了しました' }))).toBeNull()
   })
@@ -70,6 +87,7 @@ describe('merchantKeyOf', () => {
     expect(merchantKeyOf('abc mart')).toBe('ABCMART')
   })
   it('店を特定できない名称は空にする', () => {
+    expect(merchantKeyOf('iDデビット')).toBe('')
     expect(merchantKeyOf('Visa加盟店')).toBe('')
     expect(merchantKeyOf('')).toBe('')
   })

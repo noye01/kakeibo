@@ -43,6 +43,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 function AutoRecordSection() {
   const [granted, setGranted] = useState(() => native?.hasNoticeAccess() ?? false)
 
+  const [mailHidden] = useState(() => Date.now() - Number(native?.mailHiddenAt?.() ?? 0) < 7 * 86_400_000)
+
   useEffect(() => {
     const refresh = () => setGranted(native?.hasNoticeAccess() ?? false)
     document.addEventListener('visibilitychange', refresh)
@@ -57,9 +59,14 @@ function AutoRecordSection() {
     <div className="card">
       <h3>支払いの自動記録</h3>
       <p className="note">
-        PayPay、Vpass、三井住友銀行、おサイフケータイのアプリの通知だけを読み取ります。モバイル Suica は、乗車や買い物のたびに支出として記録し、チャージは支出に数えません。ほかの通知は保存しません。PayPay は、店での残高払いの通知が出ないことがあります。そのときは、取引の詳細のスクリーンショットを「共有」で家計簿に渡すと、端末の中で読み取って記録できます。通信する相手は、共有を設定した場合の自宅の PC だけです。
+        PayPay、Vpass、三井住友銀行、おサイフケータイのアプリの通知を読み取ります。Olive のデビットは、三井住友カードから届く利用のお知らせのメールだけを、Outlook アプリの通知から読み取ります。モバイル Suica は、乗車や買い物のたびに支出として記録し、チャージは支出に数えません。ほかの通知は保存しません。PayPay は、店での残高払いの通知が出ないことがあります。そのときは、取引の詳細のスクリーンショットを「共有」で家計簿に渡すと、端末の中で読み取って記録できます。通信する相手は、共有を設定した場合の自宅の PC だけです。
       </p>
       <p>{granted ? '通知へのアクセス: 許可済み' : '通知へのアクセスが許可されていないため、自動記録は停止しています。'}</p>
+      {mailHidden && (
+        <p className="note">
+          Android が確認コードを含むとみなして内容を隠したため、読み取れなかった Outlook の通知があります。デビットの支払いが記録されていないときは、手で入力してください。
+        </p>
+      )}
       <div className="row-actions">
         <button type="button" onClick={() => native?.openNoticeSettings()}>通知へのアクセスを設定</button>
         {!granted && <button type="button" onClick={() => native?.openAppSettings()}>アプリ情報を開く</button>}

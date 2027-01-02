@@ -130,6 +130,9 @@ summary { text-decoration: underline rgb(255 255 255 / 0.4); text-underline-offs
 .plus.on .i { rotate: 135deg; }
 .pill { position: fixed; z-index: 3; left: 50%; top: calc(env(safe-area-inset-top) + 12px); height: 44px; width: 200px; translate: -50% -100px; transition: translate 0.5s var(--spring); display: grid; place-items: center; font-size: 14px; pointer-events: none; }
 .pill.show { translate: -50% 0; }
+/* 帯の下を通る見出しや金額が、帯と重なって読みにくくならないようにする */
+.pill-back { position: fixed; z-index: 2; inset: 0 0 auto; height: calc(env(safe-area-inset-top) + 84px); background: linear-gradient(var(--bg) 72%, transparent); opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+.pill-back:has(+ .show) { opacity: 1; }
 .pill .glass { inset: 0; border-radius: 22px; background: linear-gradient(180deg, rgb(22 27 25 / 0.72), rgb(14 18 17 / 0.82)); }
 .pill > span:last-child { position: relative; }
 .pill b { font-size: 17px; }

@@ -8,6 +8,8 @@ interface NativeBridge {
   /** 取り込みが済んだ通知を削除する (id[] の JSON) */
   ackNotices(idsJson: string): void
   hasNoticeAccess(): boolean
+  /** Android が内容を隠したため、メールの通知を読めなかった時刻 (epoch ms)。なければ "0" */
+  mailHiddenAt?(): string
   openNoticeSettings(): void
   openAppSettings(): void
   saveFile(name: string, mimeType: string, content: string): void

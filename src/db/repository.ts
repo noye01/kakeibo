@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from 'uuid'
 import Dexie from 'dexie'
-import { accountBalance, isActive, lacksCard, matchCard, settle } from '../domain/accounts'
+import { accountBalance, isActive, lacksCard, matchCard, paidElsewhere, settle } from '../domain/accounts'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
 import { budgetFor } from '../domain/budget'
 import { addDays, addMonths } from '../domain/date'
@@ -525,7 +525,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     const debit = (i: InboxItem) => ctx.accounts.find((a) => a.id === i.accountId)?.kind === 'debit'
     const own = (i: InboxItem) => settle(i.accountId!, ctx.accounts).accountId === item.accountId
     const pool = (ctx.items.get(item.amount!) ?? []).filter(
-      (i) => i.id !== item.id && i.type === item.type && (debit(i) ? own(i) : kind === 'card' || i.source === 'smbc-bank-notice'),
+      (i) => i.id !== item.id && i.type === item.type && (debit(i) ? own(i) : i.source === 'smbc-debit-mail' ? kind !== 'card' : kind === 'card' || i.source === 'smbc-bank-notice'),
     )
     const manual = (ctx.transactions.get(item.amount!) ?? []).filter(
       (t) => t.type === item.type && !ctx.linked.has(t.id) && daysBetween(t.date, item.date) <= MERGE_WINDOW_DAYS,
@@ -689,7 +689,9 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             out.merged++
             continue
           }
-          const same = findSamePayment(item, await db.inboxItems.toArray())
+          const accounts = await db.accounts.toArray()
+          const same = findSamePayment(item, await db.inboxItems.toArray()).filter((i) =>
+            item.source === 'smbc-debit-mail' ? !paidElsewhere(item, i, accounts) : i.source !== 'smbc-debit-mail' || !paidElsewhere(i, item, accounts))
           if (same.length > 1) {
             await db.inboxItems.add(item)
             out.pending++
