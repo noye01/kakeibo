@@ -172,23 +172,29 @@ summary { text-decoration: underline rgb(255 255 255 / 0.4); text-underline-offs
 .count > span > * { display: block; }
 
 /* 券面 */
-.face { position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 184px; width: 100%; border-radius: 22px; padding: 18px; color: #fff; overflow: hidden; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1); }
+.face { position: relative; display: flex; flex-direction: column; justify-content: space-between; aspect-ratio: 1.586; min-height: 184px; width: 100%; border-radius: 22px; padding: 18px; color: #fff; overflow: hidden; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1); }
 .light { color: #111; }
 .face .hd small { flex: none; }
-/* 実物の画像を敷いた券面。名前と種類だけを帯に載せる */
-.photo-face .hd > *, .plastic.photo-face > strong { padding: 2px 10px; border-radius: 12px; background: rgb(0 0 0 / 0.66); }
-.plastic.photo-face > strong { align-self: start; }
+/* 実物の画像を敷いた券面。絵柄を隠さないよう、文字は左下の帯にまとめる。重なって上だけ見えるときは、名前を上に置く */
+.photo-face .hd > *, .plastic.photo-face > *, .face.photo-face > span:not(.hd) { padding: 3px 10px; border-radius: 12px; background: rgb(0 0 0 / 0.66); }
+.face.photo-face { justify-content: flex-end; align-items: flex-start; gap: 6px; padding: 12px; }
+.photo-face .hd { max-width: 100%; }
+.wal .photo-face[aria-pressed='false']:not(:last-child) { justify-content: space-between; }
+.wal .photo-face[aria-pressed='false']:not(:last-child) .hd { width: 100%; }
+.plastic.photo-face { aspect-ratio: 1.586; justify-content: flex-end; gap: 6px; padding: 12px; }
+.plastic.photo-face > * { align-self: start; }
 .face .hd { align-items: flex-start; }
 .face strong { font-size: 17px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
 .face .big { display: block; font-size: 29px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; }
 .face small { font-size: 13px; }
 .car { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 12px -18px 0; padding: 0 18px; scrollbar-width: none; }
-.car .face { flex: 0 0 276px; scroll-snap-align: center; }
+.car .face { flex: 0 0 292px; scroll-snap-align: center; }
 .car .face:only-child { flex: 1; }
 .dots { display: flex; justify-content: center; gap: 6px; margin-top: 12px; }
 .dots i { width: 7px; height: 7px; border-radius: 4px; background: #4a4f4a; transition: width 0.25s, background 0.25s; }
 .dots i.on { width: 22px; background: var(--accent); }
-.wal { position: relative; margin-top: 14px; transition: height 0.45s var(--ease); }
+.wal-box { container-type: inline-size; margin-top: 14px; }
+.wal { position: relative; transition: height 0.45s var(--ease); }
 .wal .face { position: absolute; left: 0; top: 0; transition: translate 0.5s var(--ease); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 -6px 18px rgb(0 0 0 / 0.35); }
 .bank { padding: 14px 0; }
 .bank + .bank { border-top: 1px solid var(--line); }

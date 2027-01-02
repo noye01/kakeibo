@@ -264,8 +264,10 @@ function Transfers() {
 /* ---- カード ---- */
 
 const STEP = 58
-const OPEN_GAP = 128
-const FACE_HEIGHT = 184
+/** 開いた券面の下端と、次の券面の間 */
+const GAP = 2
+/** 券面の高さ。実物のカードと同じ縦横比にする。幅は .wal-box が決める */
+const FACE_HEIGHT = '63.05cqw'
 
 function Cards({ onAdd, onOpenMethod }: { onAdd: () => void; onOpenMethod: (a: Account) => void }) {
   const accounts = useAccounts()
@@ -273,15 +275,15 @@ function Cards({ onAdd, onOpenMethod }: { onAdd: () => void; onOpenMethod: (a: A
   const [openId, setOpenId] = useState<string | null>(null)
   const open = Math.max(0, methods.findIndex((a) => a.id === openId))
   const ended = accounts.filter((a) => isMethod(a) && !isActive(a))
-  const top = (i: number) => i * STEP + (i > open ? OPEN_GAP : 0)
+  const top = (i: number) => i > open ? `calc(${(i - 1) * STEP + GAP}px + ${FACE_HEIGHT})` : `${i * STEP}px`
   return (
     <>
       {methods.length === 0 ? <Empty text="支払い方法はまだありません" action="支払い方法を追加する" onClick={onAdd} /> : (
-        <div className="wal" style={{ height: top(methods.length - 1) + FACE_HEIGHT }}>
+        <div className="wal-box"><div className="wal" style={{ height: `calc(${top(methods.length - 1)} + ${FACE_HEIGHT})` }}>
           {methods.map((a, i) => (
-            <Face key={a.id} account={a} pressed={i === open} style={{ translate: `0 ${top(i)}px` }} onClick={() => (i === open ? onOpenMethod(a) : setOpenId(a.id))} />
+            <Face key={a.id} account={a} pressed={i === open} style={{ translate: `0 ${top(i)}` }} onClick={() => (i === open ? onOpenMethod(a) : setOpenId(a.id))} />
           ))}
-        </div>
+        </div></div>
       )}
       <Dues />
       {ended.length > 0 && (

@@ -51,12 +51,12 @@ export const faceId = (a: Pick<Account, 'name' | 'face'>): FaceId => (a.face && 
 
 export const faceBackground = (id: FaceId): string => `linear-gradient(135deg, ${FACES[id].stops.join(', ')})`
 
-/** 画像の下側に重ねる影。金額を読めるようにする。上側は実物の見た目を残し、名前は帯に載せる */
+/** 小さな券面で、画像の下側に重ねる影。文字を読めるようにする */
 const SHADE = 'linear-gradient(180deg, transparent 40%, rgb(0 0 0 / 0.6) 54%, rgb(0 0 0 / 0.75))'
 
-/** 券面を敷く要素に渡す。画像は受け取るときに形式を検証している */
-export const faceProps = (a: Pick<Account, 'name' | 'face' | 'photo'>): { style: CSSProperties; kind: string } => {
-  if (a.photo) return { style: { background: `${SHADE}, center / cover url("${a.photo}")` }, kind: ' photo-face' }
+/** 券面を敷く要素に渡す。画像は受け取るときに形式を検証している。大きな券面では影を敷かず、文字の下にだけ帯を置く */
+export const faceProps = (a: Pick<Account, 'name' | 'face' | 'photo'>, small = false): { style: CSSProperties; kind: string } => {
+  if (a.photo) return { style: { background: `${small ? `${SHADE}, ` : ''}center / cover url("${a.photo}")` }, kind: ' photo-face' }
   const id = faceId(a)
   return { style: { background: faceBackground(id) }, kind: 'light' in FACES[id] ? ' light' : '' }
 }
