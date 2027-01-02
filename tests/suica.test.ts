@@ -84,6 +84,30 @@ describe('モバイル Suica の取り込み', () => {
     expect(await transfers()).toHaveLength(1)
   })
 
+  it('最初の通知より前に手で入れた残高との差は、チャージにも支出にもしない', async () => {
+    await repo.ingestNotices([vpass(4000, 'モバイルSuica', at(9))])
+    await repo.saveBalance(id, '2027-02-10', 5500)
+    expect(await balance()).toBe(5500)
+    await repo.ingestNotices([pay(200, 5400, at(10))])
+    expect((await transfers()).map((t) => t.amount)).toEqual([4000])
+    expect((await txs()).map((t) => t.amount)).toEqual([200])
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
+    expect(await balance()).toBe(5400)
+  })
+
+  it('通知の後に残高を手で直しても、次の通知までのチャージは 1 件だけ記録する', async () => {
+    await repo.ingestNotices([enter(500, at(9))])
+    await repo.saveBalance(id, '2027-02-10', 4600)
+    await repo.ingestNotices([pay(200, 4300, at(10))])
+    expect((await transfers()).map((t) => t.amount)).toEqual([4000])
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
+    // 直した値が間違っていても、次の通知の残高で正しくなる
+    await repo.saveBalance(id, '2027-02-10', 9999)
+    await repo.ingestNotices([pay(100, 4200, at(11))])
+    expect(await transfers()).toHaveLength(1)
+    expect(await balance()).toBe(4200)
+  })
+
   it('通知のない減少は確認待ちにし、登録しても残高は変わらない', async () => {
     await repo.ingestNotices([enter(1000, at(9)), pay(200, 500, at(9, 30))])
     const [item] = await db.inboxItems.where('status').equals('pending').toArray()
@@ -178,6 +202,46 @@ describe('モバイル Suica の取り込み', () => {
     const card = await addCard()
     await repo.ingestNotices([named(700, 'Ｏｌｉｖｅ', 'テストマート', at(9)), named(800, '別の名前のカード', 'テストマート', at(10))])
     expect((await txs()).map((t) => [t.amount, t.accountId])).toEqual([[700, undefined], [800, card]])
+  })
+
+  it('店名のわからない利用は「その他」で登録し、カードが決まっても費目の確認を求める', async () => {
+    const card = await repo.saveAccount({ kind: 'card', name: 'Olive クレジット' })
+    await repo.ingestNotices([named(700, 'Ｏｌｉｖｅ シルバー／クレジット', 'Visa加盟店', at(9))])
+    expect(await txs()).toMatchObject([{ accountId: card, categoryId: 'cat-other-ex', memo: 'Visa加盟店', unconfirmed: true }])
+  })
+
+  it('Olive のデビットは引き落とし口座の支払いにし、口座の明細と 1 件にまとめる', async () => {
+    await repo.saveAccount({ kind: 'card', name: 'Olive クレジット' })
+    const debit = await repo.saveAccount({ kind: 'debit', name: 'Olive デビット', linkedAccountId: bank })
+    await repo.ingestNotices([named(700, 'Ｏｌｉｖｅ シルバー／デビット', 'テストマート', at(9))])
+    expect(await txs()).toMatchObject([{ accountId: bank, viaAccountId: debit }])
+    const statement = { rows: [{ date: '2027-02-10', description: 'テストマート', direction: 'out' as const, amount: 700, balance: null }], unreadable: 0 }
+    const format = { headerKey: 'k', columns: { date: 0, description: 1, out: 2, in: null, signed: null, balance: null } }
+    expect(await repo.importStatement(bank, statement, format, '2027-02-28')).toMatchObject({ merged: 1, accepted: 0 })
+    expect(await txs()).toMatchObject([{ accountId: bank, viaAccountId: debit }])
+  })
+
+  it('カードを決められない利用は、覚えた店でも確認を求め、選んでから確認済みにする', async () => {
+    await repo.ingestNotices([named(700, 'Ｏｌｉｖｅ シルバー／クレジット', 'テストマート', at(9)), named(800, 'Ｏｌｉｖｅ シルバー／クレジット', 'テストマート', at(10))])
+    const [a, b] = await txs()
+    const card = await repo.saveAccount({ kind: 'card', name: 'Olive クレジット' })
+    await repo.reviewTransaction(a!.id, { accountId: card })
+    await repo.reviewTransaction(a!.id, { categoryId: 'cat-daily' })
+    expect(await db.transactions.get(a!.id)).toMatchObject({ accountId: card, categoryId: 'cat-daily', unconfirmed: true })
+    await repo.confirmTransactions([a!.id])
+    expect(await db.transactions.get(a!.id)).toMatchObject({ unconfirmed: false })
+    expect(await db.transactions.get(b!.id)).toMatchObject({ categoryId: 'cat-daily', unconfirmed: true })
+  })
+
+  it('カードが未定だった記録は、同じ通知がもう一度届くとカードだけを補い、手で選んだものは変えない', async () => {
+    const notices = [named(700, 'Ｏｌｉｖｅ シルバー／クレジット', 'テストマート', at(9)), named(800, 'Ｏｌｉｖｅ シルバー／クレジット', 'テストマート', at(10))]
+    await repo.ingestNotices(notices)
+    const [a, b] = await txs()
+    await repo.reviewTransaction(b!.id, { accountId: bank })
+    const card = await repo.saveAccount({ kind: 'card', name: 'Olive クレジット' })
+    await repo.ingestNotices(notices)
+    await repo.ingestNotices(notices)
+    expect((await txs()).map((t) => [t.id, t.accountId])).toEqual([[a!.id, card], [b!.id, bank]])
   })
 
   it('何日も後に気付いたチャージも、カードの明細と 1 件にまとめる', async () => {

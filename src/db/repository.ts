@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from 'uuid'
 import Dexie from 'dexie'
-import { accountBalance, isActive, settle } from '../domain/accounts'
+import { accountBalance, isActive, lacksCard, matchCard, settle } from '../domain/accounts'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
 import { budgetFor } from '../domain/budget'
 import { addDays, addMonths } from '../domain/date'
@@ -86,6 +86,8 @@ interface SuicaState {
   accountId: string | null
   /** false なら、その支払い方法の残高をまだ通知で受け取っていない (0.6.4 の記録にはない) */
   tracking?: boolean
+  /** 最後の通知の残高。手で直した残高との差をチャージや支払いと取り違えないよう、画面に出す残高とは別に持つ */
+  base?: BalanceSnapshot
 }
 /** チャージしてから、次の Suica の通知で残高の増加に気付くまでの最長の日数 */
 const MAX_CHARGE_DELAY_DAYS = 31
@@ -170,34 +172,27 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       .equals('accepted')
       .filter((i) => i.transactionId !== null && merchantKeyOf(i.merchant) === merchantKey)
       .toArray()
-    for (const t of await db.transactions.bulkGet(same.map((i) => i.transactionId!)))
+    for (const i of same) {
+      const t = await db.transactions.get(i.transactionId!)
       if (t?.unconfirmed && t.deletedAt === null && t.type === type)
-        await db.transactions.update(t.id, { categoryId, unconfirmed: false, updatedAt: after(t.updatedAt) })
+        await db.transactions.update(t.id, { categoryId, unconfirmed: lacksCard(i.source, t.accountId), updatedAt: after(t.updatedAt) })
+    }
   }
 
   /** 通知の経路に対応付けたカード */
   const noticeAccount = async (source: InboxItem['source']): Promise<string | undefined> =>
     source === 'csv' ? undefined : (await db.accounts.filter((a) => a.deletedAt === null && a.card?.noticeSource === source).first())?.id
 
-  /** 通知に書かれたカード名に当たるカード。名前で決まらなければ、経路に対応付けたカードを使う */
+  /** 通知に書かれたカード名と支払いモードに当たる支払い方法。決まらなければ、経路に対応付けたカードを使う */
   const namedCard = async (source: InboxItem['source'], cardName: string): Promise<string | undefined> => {
     const byRoute = await noticeAccount(source)
-    const key = merchantKeyOf(cardName)
-    if (!key) return byRoute
-    const named = (await db.accounts.toArray())
-      .filter((a) => a.kind === 'card' && isActive(a) && merchantKeyOf(a.name).length >= 2 && key.includes(merchantKeyOf(a.name)))
-      .sort((a, b) => merchantKeyOf(b.name).length - merchantKeyOf(a.name).length)
-    if (named[0]) return named[0].id
-    // Olive と三井住友カードは同じ経路で届くので、取り違えるくらいなら未設定にする
-    const olive = (name: string) => /OLIVE|オリーブ/.test(merchantKeyOf(name))
-    const route = byRoute ? await db.accounts.get(byRoute) : undefined
-    return route && olive(route.name) === olive(cardName) ? route.id : undefined
+    return cardName ? matchCard(cardName, await db.accounts.toArray(), byRoute) : byRoute
   }
 
   /** 口座が決まっていない取引に、支払いに使った口座を記録する */
   const assignAccount = async (transactionId: string | null | undefined, accountId: string): Promise<void> => {
     const t = transactionId ? await db.transactions.get(transactionId) : undefined
-    if (t && !t.accountId) await db.transactions.update(t.id, { accountId, updatedAt: after(t.updatedAt) })
+    if (t && !t.accountId && t.deletedAt === null) await db.transactions.update(t.id, { ...settle(accountId, await db.accounts.toArray()), updatedAt: after(t.updatedAt) })
   }
 
   /** 記録を取引として登録する。取引 ID は記録の ID から決まるため、2 台で処理しても 1 件に収束する */
@@ -218,7 +213,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       updatedAt: after(prev?.updatedAt),
       deletedAt: null,
       unconfirmed,
-      ...(accountId && { accountId }),
+      ...(accountId && settle(accountId, await db.accounts.toArray())),
     })
     const { reason: _, ...rest } = item
     await db.inboxItems.put({
@@ -299,7 +294,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     const suica = suicaAccount(await db.accounts.toArray())
     if (prev && prev.accountId === (suica?.id ?? null)) return { state: prev, suica }
     // 追う支払い方法が変わったら、残高は次の通知から追い直す
-    const state: SuicaState = { key: 'suica', postedAt: 0, enteredAt: null, ...prev, accountId: suica?.id ?? null, tracking: false }
+    const state: SuicaState = { key: 'suica', postedAt: 0, enteredAt: null, ...prev, accountId: suica?.id ?? null, tracking: false, base: undefined }
     await states.put(state)
     if (!suica?.countOnCharge) return { state, suica }
     await db.accounts.update(suica.id, { countOnCharge: false, updatedAt: after(suica.updatedAt) })
@@ -347,11 +342,16 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     } else if (from && same.fromAccountId !== from) await db.transfers.update(id, { fromAccountId: from, updatedAt: after(same.updatedAt) })
     // 残高に含まれている振替を書き換えたときは、残高より新しい記録にしない
     const known = sum ?? same
-    if (known)
+    if (known) {
+      const states = db.table<SuicaState, string>('meta')
+      const base = (await states.get('suica'))?.base
+      if (base?.accountId === suica.id && (base.date === known.date || base.date === date) && base.updatedAt > known.updatedAt)
+        await states.update('suica', { base: { ...base, updatedAt: after(base.updatedAt) + 1 } })
       for (const d of new Set([known.date, date])) {
         const snapshot = await db.balanceSnapshots.get(balanceId(suica.id, d))
         if (snapshot && snapshot.updatedAt > known.updatedAt) await db.balanceSnapshots.update(snapshot.id, { updatedAt: after(snapshot.updatedAt) + 1 })
       }
+    }
     const { reason: _, ...rest } = item
     await db.inboxItems.put({ ...rest, status: 'ignored', transferId: id, rawText: '', updatedAt: after(item.updatedAt) })
   }
@@ -395,7 +395,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     if (suica && state.tracking !== false) {
       const expected = accountBalance(
         suica.id,
-        await db.balanceSnapshots.where('accountId').equals(suica.id).toArray(),
+        state.base ? [state.base] : await db.balanceSnapshots.where('accountId').equals(suica.id).toArray(),
         await db.transactions.filter((t) => t.accountId === suica.id).toArray(),
         await db.transfers.toArray(),
       )
@@ -413,7 +413,9 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     if (suica) {
       const id = balanceId(suica.id, n.date)
       const prev = await db.balanceSnapshots.get(id)
-      await db.balanceSnapshots.put({ id, accountId: suica.id, date: n.date, amount: n.balance, source: 'manual', updatedAt: Math.max(after(prev?.updatedAt), now + 1) })
+      const base: BalanceSnapshot = { id, accountId: suica.id, date: n.date, amount: n.balance, source: 'manual', updatedAt: Math.max(after(prev?.updatedAt), now + 1) }
+      await db.balanceSnapshots.put(base)
+      await db.table<SuicaState, string>('meta').update('suica', { base })
     }
   }
 
@@ -513,9 +515,11 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       }
     } else if (item.type === 'income') return hold('transfer') // 返品・キャッシュバック・支払いのどれかを判定できない
 
-    // 銀行の明細に載るのは口座から直接払ったものだけなので、カードや PayPay の通知とは照合しない
+    // 銀行の明細に載るのは口座から直接払ったものだけなので、デビット以外のカードや PayPay の通知とは照合しない
+    const debit = (i: InboxItem) => ctx.accounts.find((a) => a.id === i.accountId)?.kind === 'debit'
+    const own = (i: InboxItem) => settle(i.accountId!, ctx.accounts).accountId === item.accountId
     const pool = (ctx.items.get(item.amount!) ?? []).filter(
-      (i) => i.id !== item.id && i.type === item.type && (kind === 'card' || i.source === 'smbc-bank-notice'),
+      (i) => i.id !== item.id && i.type === item.type && (debit(i) ? own(i) : kind === 'card' || i.source === 'smbc-bank-notice'),
     )
     const manual = (ctx.transactions.get(item.amount!) ?? []).filter(
       (t) => t.type === item.type && !ctx.linked.has(t.id) && daysBetween(t.date, item.date) <= MERGE_WINDOW_DAYS,
@@ -600,6 +604,16 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       })
     },
 
+    /** 確認待ちの取引の費目か支払い方法を選ぶ。OK を押すまでは未確認のままにする */
+    async reviewTransaction(id: string, { categoryId, accountId }: { categoryId?: string; accountId?: string }): Promise<void> {
+      await db.transaction('rw', db.transactions, db.accounts, async () => {
+        const t = await db.transactions.get(id)
+        if (!t?.unconfirmed) return
+        const paid = accountId ? { viaAccountId: undefined, ...settle(accountId, await db.accounts.toArray()) } : {}
+        await db.transactions.update(id, { ...(categoryId && { categoryId }), ...paid, updatedAt: after(t.updatedAt) })
+      })
+    },
+
     /** 未確認の取引を、表示中のカテゴリのまま確認済みにする。次回から同じ店は確認なしで登録する */
     async confirmTransactions(ids: readonly string[]): Promise<void> {
       await db.transaction('rw', db.transactions, db.categories, db.inboxItems, db.merchantRules, async () => {
@@ -627,8 +641,17 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
           if (!parsed) continue
           const { cardName, ...p } = parsed
           const id = inboxId(p.source, p.sourceKey)
-          if (await db.inboxItems.get(id)) continue
           const card = await namedCard(p.source, cardName)
+          const known = await db.inboxItems.get(id)
+          if (known) {
+            // カードを決められずに登録した通知が、更新後にもう一度届いたら、カードだけを補う
+            if (known.status === 'accepted' && !known.accountId && cardName && card) {
+              await assignAccount(known.transactionId, card)
+              await db.inboxItems.update(id, { accountId: card, updatedAt: after(known.updatedAt) })
+            }
+            continue
+          }
+          const from = card && settle(card, await db.accounts.toArray()).accountId
           const { categoryId, learned } = await resolveCategory(p.merchant)
           const item: InboxItem = {
             ...p,
@@ -650,10 +673,10 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
           if (isSuicaCharge(item)) await prepareSuica()
           const suica = await chargedSuica(item)
           if (suica) {
-            await recordCharge(item, suica, card ?? null)
+            await recordCharge(item, suica, from ?? null)
             continue
           }
-          const recurring = card ? await recurringPayment(card, p.amount, p.date) : undefined
+          const recurring = from ? await recurringPayment(from, p.amount, p.date) : undefined
           if (recurring) {
             await db.inboxItems.put({ ...item, status: 'merged', transactionId: recurring.id, rawText: '' })
             out.merged++
@@ -668,7 +691,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             if (card) await assignAccount(same[0]!.transactionId, card)
             out.merged++
           } else {
-            await accept(item, p.amount, categoryId, !learned, card ?? null)
+            await accept(item, p.amount, categoryId, !learned || lacksCard(p.source, card), card ?? null)
             out.accepted++
           }
         }
@@ -702,13 +725,14 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
         if (item?.status !== 'merged' || item.amount === null) return
         // 統合によって相手の取引に付けた口座を外す。残すと、カード別の集計で二重に数える
         const target = item.mergedInto ? await db.inboxItems.get(item.mergedInto) : undefined
-        const own = item.accountId ?? (await noticeAccount(item.source))
+        const used = item.accountId ?? (await noticeAccount(item.source))
+        const own = used && settle(used, await db.accounts.toArray()).accountId
         if (target?.transactionId && own && target.accountId !== own && (await noticeAccount(target.source)) !== own) {
           const t = await db.transactions.get(target.transactionId)
-          if (t?.accountId === own) await db.transactions.update(t.id, { accountId: undefined, updatedAt: after(t.updatedAt) })
+          if (t?.accountId === own) await db.transactions.update(t.id, { accountId: undefined, viaAccountId: undefined, updatedAt: after(t.updatedAt) })
         }
         const { categoryId, learned } = await resolveCategory(item.merchant, item.type)
-        await accept(item, item.amount, categoryId, !learned)
+        await accept(item, item.amount, categoryId, !learned || lacksCard(item.source, item.accountId ?? (await noticeAccount(item.source))))
       })
     },
 

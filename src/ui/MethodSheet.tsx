@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isActive, isMethod, KIND_LABEL } from '../domain/accounts'
+import { holdsBalance, isActive, isMethod, KIND_LABEL } from '../domain/accounts'
 import { DEFAULT_CARD, formatDay } from '../domain/cards'
 import { formatMonthDay, today } from '../domain/date'
 import { formatYen, readYen } from '../domain/money'
@@ -122,8 +122,8 @@ interface Props {
 export function MethodSheet({ id, onClose, onOpenCard }: Props) {
   const accounts = useAccounts()
   const dueOf = useDue()
-  const [view, setView] = useState<'detail' | 'edit' | 'face' | 'charge'>('detail')
-  const { txs, transfers } = useData()
+  const [view, setView] = useState<'detail' | 'edit' | 'face' | 'charge' | 'balance'>('detail')
+  const { txs, transfers, balances } = useData()
   const rules = useRecurringRules()
   const a = accounts.find((x) => x.id === id)
   if (!a) return null
@@ -138,6 +138,7 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
       {(close) =>
         view === 'edit' ? <MethodForm account={a} kind={kind} close={close} />
         : view === 'face' ? <FaceForm account={a} close={close} />
+        : view === 'balance' ? <BalanceForm account={a} close={close} />
         : view === 'charge' ? <ChargeForm account={a} from={to?.name} close={close} />
         : (
           <>
@@ -153,6 +154,7 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
             {a.kind === 'card' && <div className="kv"><span>引き落とし</span><b>{due ? `${formatMonthDay(due.date)}、${due.days === 0 ? '今日' : `あと ${due.days} 日`}` : '日付は未設定'}</b></div>}
             {a.kind === 'debit' && <div className="kv"><span>引き落とし</span><b>使った日</b></div>}
             {a.kind === 'emoney' && <div className="kv"><span>支出として数える日</span><b>{a.countOnCharge ? 'チャージした日' : '使った日'}</b></div>}
+            {holdsBalance(a) && <button type="button" className="ghost" onClick={() => setView('balance')}>{balances.has(a.id) ? '残高を直す' : '今の残高を入れる'}</button>}
             {a.kind === 'emoney' && !a.countOnCharge && <button type="button" className="ghost" onClick={() => setView('charge')}>チャージを記録する</button>}
             <button type="button" className="ghost" onClick={() => setView('edit')}>名前や結び付け先を変える</button>
             <button type="button" className="ghost" onClick={() => setView('face')}>券面を選ぶ</button>
@@ -176,6 +178,21 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
         )
       }
     </Sheet>
+  )
+}
+
+function BalanceForm({ account, close }: { account: Account; close: () => void }) {
+  const { balances } = useData()
+  const [text, setText] = useState(yenText(balances.get(account.id)?.amount))
+  const amount = readYen(text)
+  return (
+    <Form
+      title="今の残高" action="保存する" error={amount === null ? '残高は 0 以上の整数で入れてください。' : null}
+      onSave={() => { close(); void act(`${account.name} の残高を ${formatYen(amount!)} にしました`, () => repo.saveBalance(account.id, today(), amount!)) }}
+    >
+      <p className="m">残高だけを直します。支出にもチャージにも数えません。</p>
+      <NumberField label="今の残高 (円)" value={text} onChange={setText} />
+    </Form>
   )
 }
 

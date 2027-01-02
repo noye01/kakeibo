@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { isActive, isMethod, KIND_LABEL, methodSpend, orderMethods } from '../domain/accounts'
+import { holdsBalance, isActive, isMethod, KIND_LABEL, methodSpend, orderMethods } from '../domain/accounts'
 import { DEFAULT_CARD, summarizeCard } from '../domain/cards'
 import { daysUntil, formatMonthDay, yearMonthOf } from '../domain/date'
 import { formatAmount } from '../domain/money'
@@ -37,7 +37,7 @@ export const useDue = (): ((a: Account) => Due | null) => {
   }, [txs, benefits, transfers, today])
 }
 
-export const useMethodFigure = (): ((a: Account) => { label: string; amount: number; note: string }) => {
+export const useMethodFigure = (): ((a: Account) => { label: string; /** 残高が分からなければ null */ amount: number | null; note: string }) => {
   const { accounts, balances, txs, today, benefits, transfers } = useData()
   const dueOf = useDue()
   return (a) => {
@@ -54,8 +54,10 @@ export const useMethodFigure = (): ((a: Account) => { label: string; amount: num
       }
     }
     const balance = balances.get(a.id)
-    if ((a.kind === 'emoney' || a.kind === 'cash') && balance) return { label: '残高', amount: balance.amount, note: KIND_LABEL[a.kind] }
-    return { label: '今月の利用額', amount: used(), note: a.kind === 'debit' || a.kind === 'touch' ? (to ?? '結び付け先は未設定') : KIND_LABEL[a.kind] }
+    const spent = `今月の利用額 ${formatAmount(used())}`
+    if (holdsBalance(a) && balance) return { label: '残高', amount: balance.amount, note: `${spent}、残高の確認は${formatMonthDay(balance.asOf)}` }
+    if (a.kind === 'emoney' && holdsBalance(a)) return { label: '残高', amount: null, note: spent }
+    return { label: '今月の利用額', amount: used(), note: a.kind === 'cash' ? '残高は未登録' : a.kind === 'emoney' ? `チャージ元は${to ?? '未設定'}` : (to ?? '結び付け先は未設定') }
   }
 }
 
@@ -80,7 +82,7 @@ export function Face({ account, onClick, style, pressed }: FaceProps) {
   const body = (
     <>
       <span className="cap">
-        <span className="hd"><strong>{account.name}</strong><b className="n">{formatAmount(amount)}</b></span>
+        <span className="hd"><strong>{account.name}</strong><b className="n">{amount === null ? '未登録' : formatAmount(amount)}</b></span>
         <span className="hd"><small>{KIND_LABEL[account.kind]}</small><small>{label}</small></span>
       </span>
       <Plate account={account} />
