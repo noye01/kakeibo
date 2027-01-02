@@ -21,7 +21,7 @@ const MAX_FREQUENT = 4
 const NO_METHOD = ''
 
 const payFace = (a: Account) => {
-  const { style, kind } = faceProps(a)
+  const { style, kind } = faceProps(a, true)
   return { style, className: kind.trim() || undefined }
 }
 
