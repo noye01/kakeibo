@@ -1,6 +1,6 @@
 import { formatDay } from '../domain/cards'
 import { addPreparedMethods, useBundledFaces } from './bundledFaces'
-import { missingMethods } from './faces'
+import { faceProps, missingMethods } from './faces'
 import { useAccounts } from './hooks'
 import { act } from './toast'
 
@@ -15,8 +15,8 @@ export function PreparedMethods({ onAdd }: { onAdd?: () => void }) {
       <ul>
         {missing.map((m) => (
           <li key={m.id}>
-            <i style={{ background: `center / cover url("${m.photo}")` }} />
-            <span><b>{m.name}</b><small>{m.card?.closingDay && m.card.paymentDay ? `${formatDay(m.card.closingDay)}締め、${m.card.paymentMonthOffset === 0 ? '同じ月' : m.card.paymentMonthOffset === 1 ? '翌月' : '翌々月'} ${formatDay(m.card.paymentDay)}払い` : '使った日に引き落とし'}</small></span>
+            <i style={faceProps(m).style} />
+            <span><b>{m.name}</b><small>{m.card?.closingDay && m.card.paymentDay ? `${formatDay(m.card.closingDay)}締め、${m.card.paymentMonthOffset === 0 ? '同じ月' : m.card.paymentMonthOffset === 1 ? '翌月' : '翌々月'} ${formatDay(m.card.paymentDay)}払い` : m.kind === 'emoney' ? '残高から支払い' : '使った日に引き落とし'}</small></span>
           </li>
         ))}
       </ul>

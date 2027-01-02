@@ -19,6 +19,8 @@ interface NativeBridge {
   discardPhoto(): void
   /** QR から渡された登録用の URL。なければ空文字。1 回だけ返る */
   takePairingLink(): string
+  /** ほかのアプリの「共有」で渡された画像 (base64)。なければ空文字。1 回だけ返る */
+  takeSharedImage?(): string
   /** 画面を表示しない同期 (SyncJobService) の完了を知らせる */
   backgroundDone(): void
 }
@@ -32,6 +34,12 @@ declare global {
 }
 
 export const native = window.KakeiboNative
+
+/** 「共有」で渡された画像を受け取る。アプリを開いている間に渡されたときは kakeibo:share が届く */
+export const takeSharedImage = (): File | null => {
+  const text = native?.takeSharedImage?.()
+  return text ? new File([Uint8Array.from(atob(text), (c) => c.charCodeAt(0))], 'shared') : null
+}
 
 /** ネイティブ側が新しい通知を保存したときに発火するイベント */
 const NOTICE_EVENT = 'kakeibo:notice'

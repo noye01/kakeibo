@@ -1,5 +1,12 @@
 package io.github.noye01.kakeibo
 
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.provider.MediaStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -38,6 +45,36 @@ class PayslipPhotoTest {
             click(scenario, "この範囲を読む")
             waitFor(scenario, "document.body.innerText.includes('件を入れました')", 120)
             waitFor(scenario, "document.querySelector('[aria-label^=\"総支給額\"]').value === '261,000'")
+        }
+    }
+
+    @Test
+    fun 共有された取引の画面を読む() {
+        val bitmap = Bitmap.createBitmap(1080, 1500, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap).apply { drawColor(Color.WHITE) }
+        fun text(s: String, x: Float, y: Float, size: Float) = canvas.drawText(s, x, y, Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size })
+        text("架空ストア", 210f, 200f, 50f)
+        text("2026年11月5日 12時34分", 80f, 340f, 36f)
+        text("1,230", 80f, 480f, 110f)
+        text("支払い完了", 120f, 600f, 42f)
+        listOf("支払い合計" to "1,230円", "支払い方法" to "PayPay残高").forEachIndexed { i, (k, v) ->
+            text(k, 80f, 800f + i * 140, 38f)
+            text(v, 760f, 800f + i * 140, 38f)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "kakeibo-test-${System.nanoTime()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        })!!
+        try {
+            resolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val intent = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                waitFor(scenario, "document.body.innerText.includes('PayPay の支払いを記録')", 120)
+                waitFor(scenario, "[...document.querySelectorAll('[role=dialog] input')].map((i) => i.value).join('|') === '1,230|架空ストア|2026-11-05'")
+            }
+        } finally {
+            resolver.delete(uri, null, null)
         }
     }
 

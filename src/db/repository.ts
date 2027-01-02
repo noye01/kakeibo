@@ -21,6 +21,7 @@ import {
   MERGE_WINDOW_DAYS,
   transferId,
 } from '../domain/merchant'
+import { payPayAccount, type PayPayScreen } from '../domain/paypay'
 import { parseNotice, parseSuicaNotice, type RawNotice, type SuicaNotice } from '../domain/notice'
 import { closingBalance, isSalary, mayBeTransfer, withKeys, type Statement } from '../domain/statement'
 import type {
@@ -121,6 +122,11 @@ export interface PayslipIncome {
 /** 取り消しに渡す、1 回の操作の記録 */
 export type Undo = JournalEntry[]
 
+/** 画面で確かめた、PayPay の取引 */
+export type PayPayRecord = Pick<PayPayScreen, 'kind' | 'no' | 'at' | 'merchant'> & { date: IsoDate; amount: number }
+const payPayKey = (s: PayPayRecord) => s.no || `${s.at ?? s.date}|${s.amount}|${s.merchant}`
+const payPayId = (s: PayPayRecord) => inboxId('paypay-notice', payPayKey(s))
+
 const FALLBACK_INCOME = 'cat-other-in'
 
 const groupByAmount = <T extends { amount: number | null }>(records: readonly T[]): Map<number, T[]> => {
@@ -196,7 +202,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
   }
 
   /** 記録を取引として登録する。取引 ID は記録の ID から決まるため、2 台で処理しても 1 件に収束する */
-  const accept = async (item: InboxItem, amount: number, categoryId: string, unconfirmed: boolean, card?: string | null): Promise<void> => {
+  const accept = async (item: InboxItem, amount: number, categoryId: string, unconfirmed: boolean, card?: string | null, at = clock()): Promise<void> => {
     const id = inboxTransactionId(item.id)
     const prev = await db.transactions.get(id)
     const accountId = item.accountId ?? (card === null ? undefined : await noticeAccount(item.source))
@@ -208,7 +214,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       categoryId,
       memo: item.merchant,
       // Suica の残高は通知の時点の値なので、後から確認した支払いも、その残高に含まれるものとして扱う
-      createdAt: prev?.createdAt ?? (item.source === 'suica-notice' ? item.updatedAt : clock()),
+      createdAt: prev?.createdAt ?? (item.source === 'suica-notice' ? item.updatedAt : at),
       ...(prev ? prev.createdBy !== undefined && { createdBy: prev.createdBy } : await createdBy()),
       updatedAt: after(prev?.updatedAt),
       deletedAt: null,
@@ -639,13 +645,14 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
           }
           const parsed = parseNotice(n)
           if (!parsed) continue
-          const { cardName, ...p } = parsed
+          const { cardName, paySource, ...p } = parsed
           const id = inboxId(p.source, p.sourceKey)
-          const card = await namedCard(p.source, cardName)
+          const payPay = payPayAccount(paySource, await db.accounts.toArray())?.id
+          const card = payPay ?? (await namedCard(p.source, cardName))
           const known = await db.inboxItems.get(id)
           if (known) {
             // カードを決められずに登録した通知が、更新後にもう一度届いたら、カードだけを補う
-            if (known.status === 'accepted' && !known.accountId && cardName && card) {
+            if (known.status === 'accepted' && !known.accountId && (cardName || payPay) && card) {
               await assignAccount(known.transactionId, card)
               await db.inboxItems.update(id, { accountId: card, updatedAt: after(known.updatedAt) })
             }
@@ -663,7 +670,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             transactionId: null,
             groupId: null,
             updatedAt: clock(),
-            ...(cardName && card && { accountId: card }),
+            ...((cardName || payPay) && card && { accountId: card }),
           }
           if (p.amount === null) {
             await db.inboxItems.add(item)
@@ -691,12 +698,63 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             if (card) await assignAccount(same[0]!.transactionId, card)
             out.merged++
           } else {
-            await accept(item, p.amount, categoryId, !learned || lacksCard(p.source, card), card ?? null)
+            await accept(item, p.amount, categoryId, !learned || lacksCard(p.source, card), card ?? null, Math.min(n.postedAt, clock()))
             out.accepted++
           }
         }
       })
       return out
+    },
+
+    /** PayPay の取引の画面が登録済みかと、同じ日に同じ金額で登録済みの支払い。別の取引番号で登録したものは除く */
+    async findPayPay(s: PayPayRecord): Promise<{ known: boolean; same: Transaction[] }> {
+      const id = payPayId(s)
+      if (s.kind === 'charge') return { known: (await db.transfers.get(transferId(id)))?.deletedAt === null, same: [] }
+      const known = await db.inboxItems.get(id)
+      const tx = known?.transactionId ? await db.transactions.get(known.transactionId) : undefined
+      const same = await db.transactions.where('date').equals(s.date).filter((t) => t.deletedAt === null && t.type === 'expense' && t.amount === s.amount).toArray()
+      const numbered = new Set((await db.inboxItems.where('date').equals(s.date).toArray()).filter((i) => i.source === 'paypay-notice' && /^\d{15,}$/.test(i.sourceKey)).map((i) => i.transactionId))
+      return { known: tx?.deletedAt === null, same: same.filter((t) => !numbered.has(t.id)) }
+    },
+
+    /** PayPay の取引の画面を登録する。mergeId を渡すと、新しく作らずにその支払いへまとめる */
+    async recordPayPay(s: PayPayRecord, accountId: string | null, categoryId: string, mergeId: string | null): Promise<void> {
+      await db.transaction('rw', allTables, async () => {
+        const id = payPayId(s)
+        const at = Math.min(s.at ?? clock(), clock())
+        const accounts = await db.accounts.toArray()
+        if (s.kind === 'charge') {
+          const to = accounts.find((a) => a.id === accountId)
+          if (!to) throw new Error('チャージ先が見つかりません')
+          const prev = await db.transfers.get(transferId(id))
+          await db.transfers.put({
+            id: transferId(id), date: s.date, amount: s.amount, toAccountId: to.id, sourceAccountId: 'manual', memo: 'チャージ',
+            fromAccountId: to.linkedAccountId ? settle(to.linkedAccountId, accounts).accountId : null,
+            // 残高を入れた時刻との前後を比べるため、初めて記録するときは取引の時刻を使う
+            updatedAt: prev ? after(prev.updatedAt) : at, deletedAt: null,
+          })
+          return
+        }
+        const item: InboxItem = {
+          id, source: 'paypay-notice', sourceKey: payPayKey(s), date: s.date, amount: s.amount, type: 'expense', merchant: s.merchant, suggestedCategoryId: categoryId,
+          status: 'pending', mergedInto: null, transactionId: null, groupId: null, rawText: '', updatedAt: after((await db.inboxItems.get(id))?.updatedAt),
+          ...(accountId && { accountId }),
+        }
+        const target = mergeId ? await db.transactions.get(mergeId) : undefined
+        if (target) {
+          await db.transactions.update(target.id, {
+            categoryId, memo: target.memo || s.merchant, unconfirmed: false, updatedAt: after(target.updatedAt),
+            ...(accountId && { viaAccountId: undefined, ...settle(accountId, accounts) }),
+          })
+          await db.inboxItems.put({ ...item, status: 'merged', transactionId: target.id })
+        } else await accept(item, s.amount, categoryId, false, null, at)
+        await learn(s.merchant, categoryId)
+      })
+    },
+
+    /** 店名から推定した費目。覚えた店なら、その費目 */
+    async categoryFor(merchant: string): Promise<string> {
+      return (await resolveCategory(merchant)).categoryId
     },
 
     /** 確認待ちの記録を登録する */

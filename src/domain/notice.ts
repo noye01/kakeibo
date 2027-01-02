@@ -1,5 +1,6 @@
 import { toIsoDate } from './date'
 import { isValidAmount } from './money'
+import { payPaySource, type PayPaySource } from './paypay'
 import type { InboxSource, IsoDate } from './types'
 
 /** Android 側が保存した通知の原文 */
@@ -22,6 +23,8 @@ export interface ParsedNotice {
   merchant: string
   /** 通知に書かれたカード名。なければ空文字 */
   cardName: string
+  /** PayPay の通知に書かれた支払い元。なければ null */
+  paySource: PayPaySource | null
   rawText: string
 }
 
@@ -69,7 +72,7 @@ const NOT_SPENDING =
 /** 広告・案内 */
 const PROMOTION = /キャンペーン|クーポン|抽選|当たる|当選|最大|プレゼント|還元|限定|おトク|お得/
 /** 支払いが成立したことを示す文言 */
-const PAYMENT = /取引が完了|(?:お?支払い?|決済)(?:が|を)?(?:完了|しました)|ご利用(?:が|の?お知らせ|日時?|先|金額)|利用(?:取引|日時?|先|金額)|買物/
+const PAYMENT = /取引が完了|支払い?を?(?:受け?付け?|うけつけ)ました|(?:お?支払い?|決済)(?:が|を)?(?:完了|しました)|ご利用(?:が|の?お知らせ|日時?|先|金額)|利用(?:取引|日時?|先|金額)|買物/
 
 const LABEL_END = '[^\\S\\n]*[::][^\\S\\n]*'
 const AMOUNT_LABEL = new RegExp(`(?:ご?利用金額|お?支払い?金額|決済金額|金額)${LABEL_END}[¥¥]?\\s*([\\d,]+)\\s*円?`)
@@ -130,6 +133,7 @@ export const parseNotice = (n: RawNotice): ParsedNotice | null => {
     amount,
     merchant,
     cardName: CARD_LABEL.exec(text)?.[1]?.trim() ?? '',
+    paySource: source === 'paypay-notice' ? payPaySource(body) : null,
     rawText: `${n.title}\n${n.text}`.trim(),
   }
 }

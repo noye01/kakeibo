@@ -124,6 +124,8 @@ test('Android 版: 決済通知を自動で登録し、カテゴリの修正を�
   // 長い店名でも画面の横幅からはみ出さない
   expect(await noOverflow(page)).toBe(true)
   await panel.getByRole('combobox', { name: 'カテゴリ' }).selectOption({ label: '娯楽' })
+  // 支払い元が書かれていない通知は、OK を押すまで確認を求める
+  await panel.getByRole('button', { name: 'OK', exact: true }).click()
   await expect(panel).toHaveCount(0)
 
   await page.evaluate(() => (window as unknown as { pushNotice(id: string, a: number): void }).pushNotice('T2', 800))

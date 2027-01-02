@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">家計簿</string>
     <string name="notice_service_label">家計簿 (決済通知の自動記録)</string>
+    <string name="share_label">家計簿に記録</string>
 </resources>

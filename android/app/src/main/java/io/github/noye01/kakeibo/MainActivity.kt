@@ -58,6 +58,8 @@ class MainActivity : Activity(), NativeBridge.Host {
         }
         setContentView(root)
         receivePairingLink(intent)
+        // 画面の作り直しや、履歴から開いたときは、前に受け取った画像をもう一度読まない
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receiveImage(intent)
         webView.open()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::goBack)
@@ -78,10 +80,22 @@ class MainActivity : Activity(), NativeBridge.Host {
         super.onNewIntent(intent)
         receivePairingLink(intent)
         webView.dispatch("kakeibo:pair")
+        if (receiveImage(intent)) webView.dispatch("kakeibo:share")
     }
 
     private fun receivePairingLink(intent: Intent) {
         HomeServer.pairingLink(intent.data)?.let(NativeBridge::offerPairingLink)
+    }
+
+    /** 「共有」で渡された画像の場所を控える。中身は画面側が takeSharedImage で読む */
+    private fun receiveImage(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_SEND) return false
+        @Suppress("DEPRECATION")
+        val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return false
+        // このアプリの中のファイルを読ませる指定は受け取らない
+        if (uri.scheme != "content" || uri.authority.orEmpty().substringAfterLast('@').startsWith(packageName)) return false
+        NativeBridge.offerImage(uri)
+        return true
     }
 
     override fun onStart() {

@@ -18,10 +18,11 @@ export const useBundledFaces = (): readonly BundledFace[] => {
   return faces
 }
 
-/** 用意した支払い方法のうち、まだないものを追加する。続けて押しても増えないよう、保存する直前に調べ直す */
-export const addPreparedMethods = async (faces: readonly BundledFace[]): Promise<void> => {
+/** 用意した支払い方法のうち、まだないもの (only を渡すと、その 1 件だけ) を追加する。続けて押しても増えないよう、保存する直前に調べ直す */
+export const addPreparedMethods = async (faces: readonly BundledFace[], only?: string): Promise<void> => {
   const accounts = await db.accounts.toArray()
   for (const m of missingMethods(faces, accounts)) {
+    if (only && m.id !== only) continue
     await repo.saveAccount({ id: m.id, kind: m.kind, name: m.name, linkedAccountId: linkFor(m, accounts), endedOn: undefined, face: undefined, photo: m.photo })
     if (m.kind === 'card') await repo.saveCard(m.id, { ...DEFAULT_CARD, ...m.card })
   }

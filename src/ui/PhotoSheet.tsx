@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { readPayslip, type PayslipReading } from '../domain/payslipPhoto'
-import { guessQuad, isConvex, type Pixels, type Point, type Quad } from '../domain/quad'
+import { guessQuad, isConvex, type Point, type Quad } from '../domain/quad'
 import { native } from '../native'
 import { readPhoto } from '../ocr/client'
+import { pixels } from './pixels'
 import { Sheet } from './Sheet'
 
 /** 読み取りに使う画像の長辺。これより大きい写真は縮める */
@@ -11,14 +12,6 @@ const LONG_SIDE = 3600
 const SMALL_SIDE = 320
 const CORNERS = ['左上', '右上', '右下', '左下'] as const
 const KEY_MOVE: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
-
-const pixels = (bitmap: ImageBitmap, side: number): Pixels => {
-  const k = Math.min(1, side / Math.max(bitmap.width, bitmap.height))
-  const canvas = new OffscreenCanvas(Math.round(bitmap.width * k), Math.round(bitmap.height * k))
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  return ctx.getImageData(0, 0, canvas.width, canvas.height)
-}
 
 /** 撮った画像の四隅を合わせて読む。画像も読んだ文字も、閉じたときに残さない */
 export function PhotoSheet({ file, onRead, onClose }: { file: File; onRead: (r: PayslipReading) => void; onClose: () => void }) {
