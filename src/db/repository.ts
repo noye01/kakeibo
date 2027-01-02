@@ -86,6 +86,8 @@ interface SuicaState {
   accountId: string | null
   /** false なら、その支払い方法の残高をまだ通知で受け取っていない (0.6.4 の記録にはない) */
   tracking?: boolean
+  /** 最後の通知の残高。手で直した残高との差をチャージや支払いと取り違えないよう、画面に出す残高とは別に持つ */
+  base?: BalanceSnapshot
 }
 /** チャージしてから、次の Suica の通知で残高の増加に気付くまでの最長の日数 */
 const MAX_CHARGE_DELAY_DAYS = 31
@@ -299,7 +301,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     const suica = suicaAccount(await db.accounts.toArray())
     if (prev && prev.accountId === (suica?.id ?? null)) return { state: prev, suica }
     // 追う支払い方法が変わったら、残高は次の通知から追い直す
-    const state: SuicaState = { key: 'suica', postedAt: 0, enteredAt: null, ...prev, accountId: suica?.id ?? null, tracking: false }
+    const state: SuicaState = { key: 'suica', postedAt: 0, enteredAt: null, ...prev, accountId: suica?.id ?? null, tracking: false, base: undefined }
     await states.put(state)
     if (!suica?.countOnCharge) return { state, suica }
     await db.accounts.update(suica.id, { countOnCharge: false, updatedAt: after(suica.updatedAt) })
@@ -347,11 +349,16 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     } else if (from && same.fromAccountId !== from) await db.transfers.update(id, { fromAccountId: from, updatedAt: after(same.updatedAt) })
     // 残高に含まれている振替を書き換えたときは、残高より新しい記録にしない
     const known = sum ?? same
-    if (known)
+    if (known) {
+      const states = db.table<SuicaState, string>('meta')
+      const base = (await states.get('suica'))?.base
+      if (base?.accountId === suica.id && (base.date === known.date || base.date === date) && base.updatedAt > known.updatedAt)
+        await states.update('suica', { base: { ...base, updatedAt: after(base.updatedAt) + 1 } })
       for (const d of new Set([known.date, date])) {
         const snapshot = await db.balanceSnapshots.get(balanceId(suica.id, d))
         if (snapshot && snapshot.updatedAt > known.updatedAt) await db.balanceSnapshots.update(snapshot.id, { updatedAt: after(snapshot.updatedAt) + 1 })
       }
+    }
     const { reason: _, ...rest } = item
     await db.inboxItems.put({ ...rest, status: 'ignored', transferId: id, rawText: '', updatedAt: after(item.updatedAt) })
   }
@@ -395,7 +402,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     if (suica && state.tracking !== false) {
       const expected = accountBalance(
         suica.id,
-        await db.balanceSnapshots.where('accountId').equals(suica.id).toArray(),
+        state.base ? [state.base] : await db.balanceSnapshots.where('accountId').equals(suica.id).toArray(),
         await db.transactions.filter((t) => t.accountId === suica.id).toArray(),
         await db.transfers.toArray(),
       )
@@ -413,7 +420,9 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     if (suica) {
       const id = balanceId(suica.id, n.date)
       const prev = await db.balanceSnapshots.get(id)
-      await db.balanceSnapshots.put({ id, accountId: suica.id, date: n.date, amount: n.balance, source: 'manual', updatedAt: Math.max(after(prev?.updatedAt), now + 1) })
+      const base: BalanceSnapshot = { id, accountId: suica.id, date: n.date, amount: n.balance, source: 'manual', updatedAt: Math.max(after(prev?.updatedAt), now + 1) }
+      await db.balanceSnapshots.put(base)
+      await db.table<SuicaState, string>('meta').update('suica', { base })
     }
   }
 

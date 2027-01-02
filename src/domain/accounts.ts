@@ -12,6 +12,8 @@ const METHOD_KINDS: readonly AccountKind[] = ['card', 'debit', 'emoney', 'touch'
 const NOT_ASSET: readonly AccountKind[] = ['card', 'debit', 'touch']
 
 export const isMethod = (a: Account): boolean => METHOD_KINDS.includes(a.kind)
+/** 残高を持つ支払い方法。チャージした日に数えるものは、残高を追わない */
+export const holdsBalance = (a: Account): boolean => (a.kind === 'emoney' && !a.countOnCharge) || a.kind === 'cash'
 export const isActive = (a: Account): boolean => a.deletedAt === null && a.endedOn === undefined
 export const isAsset = (a: Account): boolean => !NOT_ASSET.includes(a.kind)
 

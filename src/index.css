@@ -291,7 +291,7 @@ input[type='range']::-moz-range-thumb { width: 44px; height: 30px; border: 0; bo
 
 /* シート */
 .scrim { position: fixed; inset: 0; z-index: 5; background: rgb(0 0 0 / 0.5); display: flex; align-items: flex-end; justify-content: center; animation: fade 0.25s; }
-.sheet { width: 100%; max-width: 560px; max-height: 90%; overflow-y: auto; overscroll-behavior: contain; border-radius: 34px 34px 0 0; padding: 0 20px calc(env(safe-area-inset-bottom) + 24px); background: linear-gradient(180deg, rgb(48 56 52 / 0.98), rgb(22 26 24 / 0.99)); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / 0.5); animation: up 0.45s cubic-bezier(0.25, 1.1, 0.4, 1); }
+.sheet { width: 100%; max-width: 560px; max-height: 90%; overflow-y: auto; overscroll-behavior: contain; border-radius: 34px 34px 0 0; padding: 0 20px calc(env(safe-area-inset-bottom) + 24px); background: linear-gradient(180deg, rgb(48 56 52), rgb(22 26 24)); box-shadow: inset 0 1.5px 1px rgb(255 255 255 / 0.5); animation: up 0.45s cubic-bezier(0.25, 1.1, 0.4, 1); }
 @keyframes fade { from { opacity: 0; } }
 @keyframes up { from { translate: 0 100%; } }
 .grab { display: block; width: 100%; height: 48px; touch-action: none; }

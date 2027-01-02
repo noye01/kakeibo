@@ -84,6 +84,30 @@ describe('モバイル Suica の取り込み', () => {
     expect(await transfers()).toHaveLength(1)
   })
 
+  it('最初の通知より前に手で入れた残高との差は、チャージにも支出にもしない', async () => {
+    await repo.ingestNotices([vpass(4000, 'モバイルSuica', at(9))])
+    await repo.saveBalance(id, '2027-02-10', 5500)
+    expect(await balance()).toBe(5500)
+    await repo.ingestNotices([pay(200, 5400, at(10))])
+    expect((await transfers()).map((t) => t.amount)).toEqual([4000])
+    expect((await txs()).map((t) => t.amount)).toEqual([200])
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
+    expect(await balance()).toBe(5400)
+  })
+
+  it('通知の後に残高を手で直しても、次の通知までのチャージは 1 件だけ記録する', async () => {
+    await repo.ingestNotices([enter(500, at(9))])
+    await repo.saveBalance(id, '2027-02-10', 4600)
+    await repo.ingestNotices([pay(200, 4300, at(10))])
+    expect((await transfers()).map((t) => t.amount)).toEqual([4000])
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
+    // 直した値が間違っていても、次の通知の残高で正しくなる
+    await repo.saveBalance(id, '2027-02-10', 9999)
+    await repo.ingestNotices([pay(100, 4200, at(11))])
+    expect(await transfers()).toHaveLength(1)
+    expect(await balance()).toBe(4200)
+  })
+
   it('通知のない減少は確認待ちにし、登録しても残高は変わらない', async () => {
     await repo.ingestNotices([enter(1000, at(9)), pay(200, 500, at(9, 30))])
     const [item] = await db.inboxItems.where('status').equals('pending').toArray()
