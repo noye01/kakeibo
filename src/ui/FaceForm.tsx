@@ -63,6 +63,27 @@ interface CropProps {
 interface Mark { x: number; y: number; w: number; h: number }
 /** 隠した所の色の数。元の文字を読み取れない粗さにする */
 const BLOCKS = 5
+/** 平均の色を求めるときの、1 区画の画素数 (縦横) */
+const SAMPLE = 32
+
+/** 囲んだ所を、長いほうに沿って区切り、それぞれの平均の色で塗る。縮小の計算はブラウザで違うため、平均は自分で求める */
+const hide = (ctx: CanvasRenderingContext2D, bitmap: ImageBitmap, m: Mark) => {
+  const small = Object.assign(document.createElement('canvas'), { width: SAMPLE, height: SAMPLE }).getContext('2d', { willReadFrequently: true })!
+  const wide = m.w >= m.h
+  const w = wide ? m.w / BLOCKS : m.w
+  const h = wide ? m.h : m.h / BLOCKS
+  for (let i = 0; i < BLOCKS; i++) {
+    const x = wide ? m.x + w * i : m.x
+    const y = wide ? m.y : m.y + h * i
+    small.clearRect(0, 0, SAMPLE, SAMPLE)
+    small.drawImage(bitmap, x, y, w, h, 0, 0, SAMPLE, SAMPLE)
+    const { data } = small.getImageData(0, 0, SAMPLE, SAMPLE)
+    const sum = [0, 0, 0]
+    for (let p = 0; p < data.length; p++) if (p % 4 < 3) sum[p % 4] += data[p]
+    ctx.fillStyle = `rgb(${sum.map((v) => Math.round(v / SAMPLE ** 2)).join(' ')})`
+    ctx.fillRect(x, y, w + 1, h + 1)
+  }
+}
 
 /** 券面に使う範囲を決め、番号や氏名を消す。見えているとおりに保存する */
 function Crop({ bitmap, ref }: CropProps) {
@@ -95,13 +116,7 @@ function Crop({ bitmap, ref }: CropProps) {
     ctx.scale(scale, scale)
     ctx.translate(-bitmap.width / 2, -bitmap.height / 2)
     ctx.drawImage(bitmap, 0, 0)
-    for (const m of marks) {
-      const tiny = new OffscreenCanvas(BLOCKS, 1)
-      const t = tiny.getContext('2d')!
-      t.imageSmoothingQuality = 'high'
-      t.drawImage(bitmap, m.x, m.y, m.w, m.h, 0, 0, BLOCKS, 1)
-      ctx.drawImage(tiny, m.x, m.y, m.w, m.h)
-    }
+    for (const m of marks) hide(ctx, bitmap, m)
   }, [ref, bitmap, turn, scale, x, y, marks])
 
   /** 画面の位置を、元の画像の座標に直す */
