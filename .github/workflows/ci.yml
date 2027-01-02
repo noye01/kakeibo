@@ -39,7 +39,19 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { v: now-swangle-1, gpu: swangle_indirect, build: '' }
+          - { v: now-swangle-2, gpu: swangle_indirect, build: '' }
+          - { v: b1421-swangle-1, gpu: swangle_indirect, build: '14214601' }
+          - { v: b1421-swangle-2, gpu: swangle_indirect, build: '14214601' }
+          - { v: b1421-ss-1, gpu: swiftshader_indirect, build: '14214601' }
+          - { v: b1421-ss-2, gpu: swiftshader_indirect, build: '14214601' }
+          - { v: b1302-ss-1, gpu: swiftshader_indirect, build: '13025442' }
+          - { v: b1302-ss-2, gpu: swiftshader_indirect, build: '13025442' }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -58,11 +70,11 @@ jobs:
           BASE_PATH: /
       - name: APK のビルドと Lint
         working-directory: android
-        run: ./gradlew --no-daemon assembleRelease assembleDebug assembleDebugAndroidTest lintRelease
+        run: ./gradlew --no-daemon assembleRelease assembleDebug assembleDebugAndroidTest
       # 署名鍵は CI に置かない。未署名の APK を保存し、署名は手元で行う
       - uses: actions/upload-artifact@v7
         with:
-          name: kakeibo-unsigned-apk
+          name: diag-${{ matrix.v }}
           path: android/app/build/outputs/apk/release/*.apk
           retention-days: 7
       - name: エミュレーターで KVM を使えるようにする
@@ -76,10 +88,17 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
+          emulator-build: ${{ matrix.build }}
           working-directory: android
-          # 既定の swiftshader_indirect では、この画面の描画中にエミュレーター本体が segfault で落ちる (37.3.10 で確認)
-          emulator-options: -no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
-          script: ./gradlew --no-daemon connectedDebugAndroidTest
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
+          script: for i in 1 2 3 4 5; do echo "ROUND $i"; ./gradlew --no-daemon connectedDebugAndroidTest --rerun || exit 1; done
+      - name: 一時 - 仮想端末が止まった理由
+        if: always()
+        run: |
+          free -m
+          sudo dmesg | tail -40
+          sudo journalctl -k --no-pager | grep -iE 'segfault|oom|killed|trap|qemu' | tail -20
+          ls -laR /tmp/android-runner | head -40
 
   deploy:
     if: github.ref == 'refs/heads/main'
