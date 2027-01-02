@@ -10,8 +10,8 @@ android {
         applicationId = "io.github.noye01.kakeibo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.2"
+        versionCode = 11
+        versionName = "0.6.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 決済アプリ以外で読み取りを許可するパッケージ。リリース版では常に空にする
         buildConfigField("String", "TEST_NOTICE_PACKAGE", "\"\"")
