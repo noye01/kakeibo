@@ -282,6 +282,11 @@ select.field option { background: #26302b; color: #fff; }
 .pair-f { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .pair-f .field.n { font-size: 20px; }
 .pair-b { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.prepared ul { list-style: none; margin: 12px 0 16px; padding: 0; display: grid; gap: 12px; }
+.prepared li { display: flex; align-items: center; gap: 14px; }
+.prepared li > i { flex: none; width: 76px; aspect-ratio: 1.586; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14); }
+.prepared li b, .prepared li small { display: block; }
+.prepared li small { color: var(--muted); font-size: 13px; }
 .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
 .kinds button { height: 88px; border-radius: 20px; padding: 14px; font-weight: 700; display: flex; align-items: flex-end; background: var(--fill); transition: scale 0.2s; }
 .kinds button:active { scale: 0.95; }

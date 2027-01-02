@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import { isActive, isMethod, KIND_LABEL } from '../domain/accounts'
-import { DEFAULT_CARD } from '../domain/cards'
+import { DEFAULT_CARD, formatDay } from '../domain/cards'
 import { formatMonthDay, today } from '../domain/date'
 import { formatYen, readYen } from '../domain/money'
 import type { Account, AccountKind, CardSettings } from '../domain/types'
 import { CsvImport } from './CsvImport'
 import { FaceForm } from './FaceForm'
 import { Chips, Form, NumberField, Select, TextField, yenText } from './fields'
-import { useAccounts, useData } from './hooks'
+import { useAccounts, useData, useRecurringRules } from './hooks'
 import { Badge } from './icons'
 import { Face, useDue } from './method'
+import { PreparedMethods } from './PreparedMethods'
 import { repo } from './repo'
 import { Sheet } from './Sheet'
 import { act } from './toast'
@@ -46,6 +47,7 @@ export function AddMethodSheet({ onClose }: { onClose: () => void }) {
             <div className="kinds">
               {NEW_KINDS.map((k) => <button key={k.title} type="button" onClick={() => setKind(k)}>{k.title}</button>)}
             </div>
+            <PreparedMethods onAdd={close} />
           </>
         )
       }
@@ -55,7 +57,7 @@ export function AddMethodSheet({ onClose }: { onClose: () => void }) {
 
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1)
 const OFFSETS = [[0, '同じ月'], [1, '翌月'], [2, '翌々月']] as const
-const dayOptions = [<option key={0} value="">あとで決める</option>, ...DAYS.map((d) => <option key={d} value={d}>{d === 31 ? '末日' : `${d} 日`}</option>)]
+const dayOptions = [<option key={0} value="">あとで決める</option>, ...DAYS.map((d) => <option key={d} value={d}>{formatDay(d)}</option>)]
 
 function MethodForm({ account, kind, close }: { account?: Account; kind: NewKind; close: () => void }) {
   const { balances } = useData()
@@ -121,8 +123,12 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
   const accounts = useAccounts()
   const dueOf = useDue()
   const [view, setView] = useState<'detail' | 'edit' | 'face' | 'charge'>('detail')
+  const { txs, transfers } = useData()
+  const rules = useRecurringRules()
   const a = accounts.find((x) => x.id === id)
   if (!a) return null
+  /** どこからも使われていなければ、間違えて追加したものとして削除できる */
+  const unused = !txs.some((t) => t.accountId === id || t.viaAccountId === id) && !transfers.some((t) => t.fromAccountId === id || t.toAccountId === id) && !accounts.some((x) => x.linkedAccountId === id) && !rules.some((r) => r.accountId === id)
   const due = dueOf(a)
   const to = accounts.find((x) => x.id === a.linkedAccountId)
   const last = accounts.filter((x) => isMethod(x) && isActive(x)).length <= 1
@@ -165,6 +171,7 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
               使うのを終了する
             </button>
             <p className="m center">{last ? '最後の 1 つは終了できません。先に別の支払い方法を追加してください。' : '終了しても、過去の記録は残ります。'}</p>
+            {unused && <button type="button" className="ghost red" onClick={() => { close(); void act(`${a.name} を削除しました`, () => repo.deleteAccount(a.id)) }}>削除する</button>}
           </>
         )
       }

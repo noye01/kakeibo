@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isAccount } from '../src/domain/backup'
 import type { Account } from '../src/domain/types'
-import { type BundledFace, FACE_IDS, FACES, faceId, guessFace, type FaceLook, matchFaces } from '../src/ui/faces'
+import { type BundledFace, FACE_IDS, FACES, faceId, guessFace, type FaceLook, linkFor, matchFaces, missingMethods } from '../src/ui/faces'
 
 const luminance = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
@@ -50,5 +50,21 @@ describe('同梱した券面', () => {
     expect(match(account('みほん', { face: 'red' }), account('みほん', { photo: 'C' }), account('みほん銀行', { kind: 'bank' }), account('みほん', { deletedAt: 1 }))).toEqual([])
     // 選び済みのカードも候補に数える
     expect(match(account('テスト1', { face: 'red' }), account('テスト2'))).toEqual([])
+  })
+  it('登録済みか終了済みのものは、追加の候補に出さない', () => {
+    const set: BundledFace[] = [{ name: '兼用', photo: 'B', kinds: ['card', 'debit'], patterns: ['みほん'], methods: [{ id: 'p-card', name: 'みほん クレジット', kind: 'card' }, { id: 'p-debit', name: 'みほん デビット', kind: 'debit' }] }]
+    const ids = (...accounts: Account[]) => missingMethods(set, accounts).map((m) => m.id)
+    expect(ids()).toEqual(['p-card', 'p-debit'])
+    expect(ids(account('ミホン'), account('みほん銀行', { kind: 'bank' }))).toEqual(['p-card', 'p-debit'])
+    expect(ids(account('みほんカード', { endedOn: '2026-01-01' }))).toEqual(['p-debit'])
+    // 名前を変えても、もう一度は出さない。削除したら、追加し直せる
+    expect(ids(account('別の名前', { id: 'p-card' }))).toEqual(['p-debit'])
+    expect(ids(account('みほん', { id: 'p-card', deletedAt: 1 }))).toEqual(['p-card', 'p-debit'])
+  })
+  it('引き落とし口座は、候補が 1 つのときだけ決める', () => {
+    const m = { id: 'x', name: 'x', kind: 'card' as const, link: 'みほん' }
+    expect(linkFor(m, [account('みほん銀行', { kind: 'bank' }), account('みほん')])).toBe('みほん銀行')
+    expect(linkFor(m, [account('みほん銀行', { kind: 'bank' }), account('みほん第二', { kind: 'bank' })])).toBeUndefined()
+    expect(linkFor(m, [])).toBeUndefined()
   })
 })
