@@ -167,6 +167,10 @@ export interface Account {
   countOnCharge?: boolean
   /** 証券や持ち株会に投じた金額 (円)。評価益の計算に使う */
   principal?: number
+  /** 券面の色 (src/ui/faces.ts)。未指定なら名前から決める */
+  face?: string
+  /** 券面に使う画像。data:image/jpeg の URL */
+  photo?: string
   updatedAt: number
   deletedAt: number | null
 }

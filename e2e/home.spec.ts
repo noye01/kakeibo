@@ -10,8 +10,11 @@ test('予算を決め、支出を反映する', async ({ page }) => {
   await record(page, 82_400)
   await expect(page.locator('.mid .figure')).toHaveText('¥117,600')
   await expect(page.locator('.week [aria-pressed=true]')).toHaveAttribute('aria-label', /¥82,400/)
-  await page.getByRole('button', { name: '使った額' }).click()
-  await expect(page.locator('.mid')).toContainText('予算 ¥200,000 の 41%')
+  await expect(page.getByText('使った ¥82,400、予算 ¥200,000')).toBeVisible()
+  await record(page, 120_000)
+  await expect(page.locator('.mid')).toContainText('予算を超えた金額')
+  await expect(page.locator('.state')).toHaveText('予算を超過')
+  await expect(page.locator('html')).toHaveAttribute('style', /--state: var\(--bad\)/)
   expect(await noOverflow(page)).toBe(true)
 })
 

@@ -144,8 +144,8 @@ function Trend() {
       <h3>給与の推移</h3>
       <p className="m">{formatYearMonth(at.month)}に支給 (賞与は含みません)</p>
       <div className="lgs pay-now">
-        <span className="lg" style={{ '--c': '#35a860' }}>手取り <b className="n">{formatYen(at.net)}</b></span>
-        <span className="lg" style={{ '--c': '#9d7df0' }}>控除 <b className="n">{formatYen(at.gross - at.net)}</b></span>
+        <span className="lg" style={{ '--c': 'var(--text)' }}>手取り <b className="n">{formatYen(at.net)}</b></span>
+        <span className="lg" style={{ '--c': '#737a74' }}>控除 <b className="n">{formatYen(at.gross - at.net)}</b></span>
         <span>総支給 <b className="n">{formatYen(at.gross)}</b></span>
       </div>
       {bars('総支給の推移', (m) => `総支給 ${formatYen(m.gross)}、手取り ${formatYen(m.net)}`, (m) => (

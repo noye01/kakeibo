@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { summarizeMonth } from '../domain/aggregate'
 import { totalAssets } from '../domain/accounts'
-import { budgetFor, budgetStatus, dailyExpenses } from '../domain/budget'
+import { budgetFor, budgetState, dailyExpenses, type BudgetState } from '../domain/budget'
 import { addMonths, daysInMonth, formatMonthDay, yearMonthOf } from '../domain/date'
 import { formatAmount, formatYen, readYen } from '../domain/money'
 import type { Account, Transaction } from '../domain/types'
 import { Form, NumberField, yenText } from './fields'
 import { reducedMotion, useGlass } from './glass'
 import { useAllCategories, useData, useUnassignedCardPayments, useVisibleCategories } from './hooks'
-import { categoryLook, Icon, REST_COLOR, type IconName } from './icons'
+import { categoryIcon, Icon, type IconName } from './icons'
 import { Face, useDue, useMethods } from './method'
 import { repo } from './repo'
-import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
 import { act } from './toast'
 import { TxRow } from './TxRow'
@@ -38,7 +37,6 @@ interface Slice {
   name: string
   amount: number
   icon: IconName
-  color: string
 }
 
 /** 支出の多い費目。入りきらない分は 1 つにまとめる */
@@ -48,12 +46,12 @@ const useSlices = (month: string): { slices: Slice[]; spent: number } => {
   const visible = useVisibleCategories('expense')
   return useMemo(() => {
     const s = summarizeMonth(month, txs, categories)
-    const all = s.expenseByCategory.map((c) => ({ id: c.categoryId, name: c.name, amount: c.amount, ...categoryLook(c.categoryId, categories) }))
+    const all = s.expenseByCategory.map((c) => ({ id: c.categoryId, name: c.name, amount: c.amount, icon: categoryIcon(c.categoryId) }))
     if (all.length === 0)
-      return { spent: 0, slices: visible.slice(0, SLICES).map((c) => ({ id: c.id, name: c.name, amount: 0, ...categoryLook(c.id, categories) })) }
+      return { spent: 0, slices: visible.slice(0, SLICES).map((c) => ({ id: c.id, name: c.name, amount: 0, icon: categoryIcon(c.id) })) }
     if (all.length <= SLICES) return { spent: s.expense, slices: all }
     const rest = all.slice(SLICES - 1).reduce((sum, c) => sum + c.amount, 0)
-    return { spent: s.expense, slices: [...all.slice(0, SLICES - 1), { id: 'rest', name: 'ほか', amount: rest, icon: 'dots', color: REST_COLOR }] }
+    return { spent: s.expense, slices: [...all.slice(0, SLICES - 1), { id: 'rest', name: 'ほか', amount: rest, icon: 'dots' }] }
   }, [month, txs, categories, visible.map((c) => c.id).join()]) // eslint-disable-line
 }
 
@@ -61,7 +59,6 @@ export function HomeScreen(props: Props) {
   const { today, budgets, txs, inbox } = useData()
   const current = yearMonthOf(today)
   const [month, setMonth] = useState(current)
-  const [mode, setMode] = useState<'left' | 'used'>('left')
   const [sheet, setSheet] = useState<'months' | 'budget' | null>(null)
   const todo = inbox.pending.length + inbox.unconfirmed.length
   const past = month < current
@@ -75,12 +72,11 @@ export function HomeScreen(props: Props) {
       <div className="hd top">
         <button type="button" className="mon" aria-label={`${Number(month.slice(5))}月、月を選ぶ`} onClick={() => setSheet('months')}>{Number(month.slice(5))}月<Icon name="down" /></button>
         <span className="hd">
-          {budget !== null && <Segmented label="輪の表示" value={mode} options={[['left', '残り'], ['used', '使った額']]} onChange={setMode} />}
-          <button type="button" className="icon-button" aria-label="設定" onClick={props.onOpenSettings}><Icon name="tune" /></button>
+                    <button type="button" className="icon-button" aria-label="設定" onClick={props.onOpenSettings}><Icon name="tune" /></button>
         </span>
       </div>
       {todo > 0 && <button type="button" className="todo-row" onClick={props.onOpenInbox}>確認待ち {todo} 件を確認する</button>}
-      <Dial month={month} past={past} budget={budget} mode={budget === null ? 'used' : mode} visible={props.visible} onOpenReport={() => props.onOpenReport(month)} />
+      <Dial month={month} past={past} budget={budget} visible={props.visible} onOpenReport={() => props.onOpenReport(month)} />
       {budget === null && !past && <button type="button" className="ghost" onClick={() => setSheet('budget')}>予算を決める</button>}
       {past ? (
         <button type="button" className="ghost" onClick={() => setMonth(current)}>今月に戻る</button>
@@ -135,90 +131,86 @@ function Roll({ value, className }: { value: number; className?: string }) {
   return <b ref={ref} className={className} />
 }
 
+/** 費目の下の狭い幅に収める */
+const shortYen = (n: number): string => (n < 100_000 ? formatYen(n) : `${(n / 10_000).toFixed(1)}万`)
+const STATE: Record<BudgetState, string> = { good: '余裕あり', warn: '使いすぎに注意', bad: '予算を超過' }
+
 interface DialProps {
   month: string
   past: boolean
   budget: number | null
-  mode: 'left' | 'used'
   visible: boolean
   onOpenReport: () => void
 }
 
-/** 費目で色分けした輪。費目を押すと、その額を中央に出す */
-function Dial({ month, past, budget, mode, visible, onOpenReport }: DialProps) {
-  const { today } = useData()
+/** 予算に対する輪。残りを状態の色で、使った分を費目ごとの濃淡で描く。費目を押すと、その額を中央に出す */
+function Dial({ month, past, budget, visible, onOpenReport }: DialProps) {
+  const { today, txs, rules } = useData()
   const { slices, spent } = useSlices(month)
   const [picked, setPicked] = useState<string | null>(null)
   const pick = slices.find((s) => s.id === picked)
   const toggle = (id: string) => setPicked((p) => (p === id ? null : id))
-  useEffect(() => setPicked(null), [month, mode])
+  useEffect(() => setPicked(null), [month])
+  const over = budget !== null && spent > budget
+  const days = daysInMonth(month) - Number(today.slice(8)) + 1
+  const state: BudgetState | 'plain' = budget === null ? 'plain' : past ? (over ? 'bad' : 'good') : budgetState(budget, today, txs, rules)
   useEffect(() => {
     const root = document.documentElement.style
-    if (pick) ['--g1', '--g2'].forEach((v) => root.setProperty(v, `color-mix(in srgb, ${pick.color} 50%, transparent)`))
-    else ['--g1', '--g2'].forEach((v) => root.removeProperty(v))
-  }, [pick])
+    root.setProperty('--state', `var(--${state})`)
+  }, [state])
 
-  const over = budget !== null && spent > budget
   const left = Math.abs((budget ?? 0) - spent)
-  const days = daysInMonth(month) - Number(today.slice(8)) + 1
-  const value = pick ? pick.amount : mode === 'left' ? left : spent
+  const value = pick ? pick.amount : budget === null ? spent : left
   const label = pick ? pick.name
-    : mode === 'left' ? (over ? '予算を超えた金額' : past ? '使わずに残した金額' : 'あと使える金額')
+    : budget !== null ? (over ? '予算を超えた金額' : past ? '使わずに残した金額' : 'あと使える金額')
     : past ? `${Number(month.slice(5))}月に使った金額` : '今月使った金額'
   const sub = pick ? `支出の ${spent ? Math.round((pick.amount / spent) * 100) : 0}%`
     : budget === null ? '予算は未設定'
-    : mode === 'used' ? `予算 ${formatYen(budget)} の ${Math.round((spent / budget) * 100)}%`
     : past || over ? `予算 ${formatYen(budget)}` : `1 日 ${formatYen(Math.floor(left / days))}、残り ${days} 日`
-  const base = (mode === 'left' ? Math.max(budget ?? 0, spent) : spent) || 1
+  const base = Math.max(budget ?? 0, spent) || 1
   let at = 0
   return (
     <>
       <div className={pick ? 'dial dim' : 'dial'}>
         <svg viewBox="0 0 120 120" aria-hidden="true">
-          <defs>
-            <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff" stopOpacity=".75" /><stop offset=".4" stopColor="#fff" stopOpacity="0" /><stop offset=".8" stopColor="#fff" stopOpacity=".1" /><stop offset="1" stopColor="#fff" stopOpacity=".45" /></linearGradient>
-          </defs>
           <g transform="rotate(-90 60 60)">
             <circle cx="60" cy="60" r="50" className="ring" />
+            {budget !== null && left > 0 && !over && <circle className="arc left" cx="60" cy="60" r="50" pathLength={100} strokeDasharray={`${Math.max(0.01, (left / base) * 100 - 4.9)} 100`} strokeDashoffset={-((spent / base) * 100 + 2.45)} />}
             {slices.map((s, i) => {
               const w = (s.amount / base) * 100
               // 線の端が丸いため、見た目の長さが額と合うように両端を縮める
-              const length = Math.max(0.01, w - 4.9)
-              const offset = -(at + Math.min(w / 2, 2.45))
+              const length = Math.max(0.01, w - 0.9)
+              const offset = -(at + 0.45)
               at += w
               return (
                 <circle
-                  key={i} className={s === pick ? 'arc on' : 'arc'} cx="60" cy="60" r="50" pathLength={100} stroke={s.color} style={{ '--c': s.color, opacity: s.amount > 0 ? undefined : 0 }}
+                  key={i} className={`arc used${s === pick ? ' on' : ''}${over ? ' over' : ''}`} cx="60" cy="60" r="50" pathLength={100} style={{ '--a': over ? 1 - i * 0.14 : 0.62 - i * 0.09, opacity: s.amount > 0 ? undefined : 0 }}
                   strokeDasharray={`${length} ${100 - length}`} strokeDashoffset={offset} onClick={() => toggle(s.id)}
                 />
               )
             })}
           </g>
-          <circle cx="60" cy="60" r="54.3" fill="none" stroke="url(#rim)" strokeWidth="1.3" pointerEvents="none" />
         </svg>
-        <button type="button" className="mid" onClick={onOpenReport} aria-label={`${label} ${formatYen(value)}、${sub}。レポートを開く`}>
+        <button type="button" className="mid" onClick={onOpenReport} aria-label={`${label} ${formatYen(value)}、${sub}${state !== 'plain' && !past && !pick ? `、${STATE[state]}` : ''}。レポートを開く`}>
           <span className="m">{label}</span>
           <Roll value={value} className={`n figure${value >= 1e7 ? ' s' : value >= 1e6 ? ' r' : ''}`} />
           <span className="m">{sub}</span>
+          {state !== 'plain' && !past && !pick && <span className="state">{STATE[state]}</span>}
         </button>
       </div>
       <div className="cats" role="group" aria-label="費目ごとの支出">
         {slices.map((s) => (
           <button key={s.id} type="button" aria-pressed={s === pick} onClick={() => toggle(s.id)}>
-            <span className="dot" style={{ background: s.color }}><Icon name={s.icon} /></span>
+            <span className="dot"><Icon name={s.icon} /></span>
             <span>{s.name}</span>
+            <span className="n">{shortYen(s.amount)}</span>
           </button>
         ))}
       </div>
-      {budget !== null && !past && <Pace budget={budget} spent={spent} />}
+      {budget !== null && <p className="m pace n">使った {formatYen(spent)}、予算 {formatYen(budget)}</p>}
       {budget !== null && !past && visible && <Pill left={left} over={over} />}
     </>
   )
-}
-
-function Pace({ budget, spent }: { budget: number; spent: number }) {
-  const diff = spent - budgetStatus(budget, spent, useData().today).pace
-  return <p className="m pace">{diff === 0 ? '日割りの目安と同じ' : `日割りの目安より ${formatYen(Math.abs(diff))} ${diff > 0 ? '多い' : '少ない'}`}</p>
 }
 
 const PILL_FROM = 300
@@ -271,7 +263,7 @@ function Methods({ onOpenMethod }: Pick<Props, 'onOpenMethod'>) {
   if (methods.length === 0) return null
   return (
     <>
-      <div className="hd sec"><h3>支払い方法</h3>{methods.length > 1 && <span className="m">左右に送る</span>}</div>
+      <div className="hd sec"><h3>支払い方法</h3></div>
       <div className="car" onScroll={(e) => setAt(Math.min(methods.length - 1, Math.round(e.currentTarget.scrollLeft / 288)))}>
         {methods.map((a) => <Face key={a.id} account={a} onClick={() => onOpenMethod(a)} />)}
       </div>

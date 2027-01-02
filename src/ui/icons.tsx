@@ -29,19 +29,12 @@ export const Icon = ({ name, className }: { name: IconName; className?: string }
   <svg className={`i${className ? ` ${className}` : ''}`} viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>
 )
 
-export const Badge = ({ name, color }: { name: IconName; color: string }) => (
-  <span className="ico" style={{ background: color }}><Icon name={name} /></span>
+export const Badge = ({ name }: { name: IconName }) => (
+  <span className="ico"><Icon name={name} /></span>
 )
 
 const CATEGORY_ICON: Record<string, IconName> = {
   'cat-food': 'food', 'cat-daily': 'bag', 'cat-housing': 'home', 'cat-utility': 'drop', 'cat-telecom': 'phone', 'cat-transport': 'train',
   'cat-medical': 'health', 'cat-leisure': 'fun', 'cat-salary': 'pay', 'cat-other-in': 'pay',
 }
-/** 費目の色。輪の中で隣り合っても見分けられる順に並べる */
-export const COLORS = ['#ffc83d', '#4fc272', '#b79cff', '#6fb7ff', '#ff9ad0', '#3fd0c9', '#ff7a66', '#d7e36a', '#c3a58a', '#a9b4bd']
-export const REST_COLOR = '#8b958e'
-
-export const categoryLook = (id: string, all: ReadonlyArray<{ id: string }>): { icon: IconName; color: string } => {
-  const i = all.findIndex((c) => c.id === id)
-  return { icon: CATEGORY_ICON[id] ?? 'dots', color: i < 0 ? REST_COLOR : COLORS[i % COLORS.length] }
-}
+export const categoryIcon = (id: string): IconName => CATEGORY_ICON[id] ?? 'dots'

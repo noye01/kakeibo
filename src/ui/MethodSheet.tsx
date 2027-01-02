@@ -5,10 +5,11 @@ import { formatMonthDay, today } from '../domain/date'
 import { formatYen, readYen } from '../domain/money'
 import type { Account, AccountKind, CardSettings } from '../domain/types'
 import { CsvImport } from './CsvImport'
+import { FaceForm } from './FaceForm'
 import { Chips, Form, NumberField, Select, TextField, yenText } from './fields'
 import { useAccounts, useData } from './hooks'
-import { Badge, Icon } from './icons'
-import { Face, useDue, useFaceColor } from './method'
+import { Badge } from './icons'
+import { Face, useDue } from './method'
 import { repo } from './repo'
 import { Sheet } from './Sheet'
 import { act } from './toast'
@@ -26,7 +27,6 @@ const NEW_KINDS: readonly NewKind[] = [
   { title: 'タッチ決済', kind: 'touch' },
   { title: '現金', kind: 'cash' },
 ]
-const KIND_COLORS = ['#1f7d55', '#22699f', '#a83c22', '#6f45bd', '#80600f', '#56616a']
 
 const LINK_LABEL: Partial<Record<AccountKind, string>> = { card: '引き落とし口座', debit: '引き落とし口座', emoney: 'チャージ元', touch: '元のカードか口座' }
 /** 結び付け先に選べる種類 */
@@ -44,7 +44,7 @@ export function AddMethodSheet({ onClose }: { onClose: () => void }) {
           <>
             <h2>支払い方法を追加</h2>
             <div className="kinds">
-              {NEW_KINDS.map((k, i) => <button key={k.title} type="button" style={{ background: KIND_COLORS[i] }} onClick={() => setKind(k)}>{k.title}</button>)}
+              {NEW_KINDS.map((k) => <button key={k.title} type="button" onClick={() => setKind(k)}>{k.title}</button>)}
             </div>
           </>
         )
@@ -119,9 +119,8 @@ interface Props {
 
 export function MethodSheet({ id, onClose, onOpenCard }: Props) {
   const accounts = useAccounts()
-  const color = useFaceColor()
   const dueOf = useDue()
-  const [view, setView] = useState<'detail' | 'edit' | 'charge'>('detail')
+  const [view, setView] = useState<'detail' | 'edit' | 'face' | 'charge'>('detail')
   const a = accounts.find((x) => x.id === id)
   if (!a) return null
   const due = dueOf(a)
@@ -132,15 +131,16 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
     <Sheet label={a.name} onClose={onClose}>
       {(close) =>
         view === 'edit' ? <MethodForm account={a} kind={kind} close={close} />
+        : view === 'face' ? <FaceForm account={a} close={close} />
         : view === 'charge' ? <ChargeForm account={a} from={to?.name} close={close} />
         : (
           <>
             <Face account={a} />
             {LINK_TO[a.kind] && (
               <div className="flow">
-                <span><span className="ico" style={{ background: color(a.id), color: '#fff' }}><Icon name="card" /></span>{a.name}</span>
+                <span><Badge name="card" />{a.name}</span>
                 <i aria-hidden="true" />
-                <span><Badge name={to?.kind === 'bank' || !to ? 'bank' : 'card'} color="#4fc272" />{to?.name ?? '未設定'}</span>
+                <span><Badge name={to?.kind === 'bank' || !to ? 'bank' : 'card'} />{to?.name ?? '未設定'}</span>
               </div>
             )}
             <div className="kv"><span>種類</span><b>{KIND_LABEL[a.kind]}</b></div>
@@ -149,6 +149,7 @@ export function MethodSheet({ id, onClose, onOpenCard }: Props) {
             {a.kind === 'emoney' && <div className="kv"><span>支出として数える日</span><b>{a.countOnCharge ? 'チャージした日' : '使った日'}</b></div>}
             {a.kind === 'emoney' && !a.countOnCharge && <button type="button" className="ghost" onClick={() => setView('charge')}>チャージを記録する</button>}
             <button type="button" className="ghost" onClick={() => setView('edit')}>名前や結び付け先を変える</button>
+            <button type="button" className="ghost" onClick={() => setView('face')}>券面を選ぶ</button>
             {a.kind === 'card' && <button type="button" className="ghost" onClick={() => { close(); onOpenCard(a.id) }}>年会費・特典・目標を見る</button>}
             <button
               type="button" className="ghost" aria-pressed={a.pinned ?? false}

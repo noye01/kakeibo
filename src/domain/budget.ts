@@ -1,22 +1,35 @@
 import { addDays, daysInMonth, yearMonthOf } from './date'
-import type { Budget, IsoDate, Transaction, YearMonth } from './types'
+import { isRecurringId } from './recurring'
+import type { Budget, IsoDate, RecurringRule, Transaction, YearMonth } from './types'
 
 /** その月に適用する予算 (円)。予算なしは null */
 export const budgetFor = (month: YearMonth, budgets: readonly Budget[]): number | null =>
   budgets.reduce<Budget | null>((a, b) => (b.fromMonth <= month && (a === null || b.fromMonth > a.fromMonth) ? b : a), null)
     ?.amount || null
 
-export interface BudgetStatus {
-  remaining: number
-  /** 経過日数 (当日を含む) で日割りした支出の目安 */
-  pace: number
-  /** 0〜1。月の経過割合 */
-  elapsed: number
-}
+/** good: 余裕がある / warn: 使うペースが早い / bad: 予算を超えた */
+export type BudgetState = 'good' | 'warn' | 'bad'
 
-export const budgetStatus = (budget: number, spent: number, today: IsoDate): BudgetStatus => {
-  const elapsed = Number(today.slice(8)) / daysInMonth(yearMonthOf(today))
-  return { remaining: budget - spent, pace: Math.round(budget * elapsed), elapsed }
+/** 1 日に使える額が、月の初めのこの割合を下回ったら注意とする */
+const WARN_BELOW = 0.8
+
+/**
+ * 今月の使い方。家賃などの定期の支払いは、日割りにできないため計算から除く。
+ * まだ登録していない今月の分も、使う予定として引く
+ */
+export const budgetState = (budget: number, today: IsoDate, txs: readonly Transaction[], rules: readonly RecurringRule[]): BudgetState => {
+  const month = yearMonthOf(today)
+  let fixed = 0
+  let spent = 0
+  for (const t of txs)
+    if (t.type === 'expense' && t.deletedAt === null && yearMonthOf(t.date) === month)
+      if (isRecurringId(t.id)) fixed += t.amount
+      else spent += t.amount
+  if (fixed + spent > budget) return 'bad'
+  for (const r of rules) if (r.active && r.deletedAt === null && r.type === 'expense' && (r.lastGenerated ?? '') < month) fixed += r.amount
+  const days = daysInMonth(month)
+  const free = budget - fixed
+  return (free - spent) / (days - Number(today.slice(8)) + 1) < (free / days) * WARN_BELOW || free - spent < 0 ? 'warn' : 'good'
 }
 
 /** 当日を含む直近 n 日間の、日別の支出 (古い順) */

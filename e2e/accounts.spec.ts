@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openMoney, openTab } from './fixture'
+import { openMoney, openTab, seed } from './fixture'
 
 const csv = (...lines: string[]) => ({ name: 'meisai.csv', mimeType: 'text/csv', buffer: Buffer.from(lines.join('\r\n')) })
 
@@ -40,4 +40,56 @@ test('口座を追加し、明細 CSV を取り込んで振替を確認する', 
   await openMoney(page, '資産')
   await page.getByText('収支に含めない振替').click()
   await expect(page.getByText('テスト銀行 → 現金・その他')).toBeVisible()
+})
+
+test('券面を、近い色か実物の画像に変える', async ({ page }) => {
+  await seed(page)
+  const face = page.locator('.car .face').first()
+  const open = async () => {
+    await face.click()
+    await page.getByRole('button', { name: '券面を選ぶ' }).click()
+  }
+  const background = () => face.evaluate((e) => getComputedStyle(e).backgroundImage)
+  await open()
+  await page.getByRole('button', { name: 'ゴールド', exact: true }).click()
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect.poll(background).toContain('rgb(224, 198, 132)')
+
+  // 縦長の画像を横に倒し、左右の色で向きを確かめる
+  const png = await page.evaluate(() => {
+    const c = Object.assign(document.createElement('canvas'), { width: 404, height: 640 })
+    const x = c.getContext('2d')!
+    x.fillStyle = '#f00'; x.fillRect(0, 0, 404, 320)
+    x.fillStyle = '#00f'; x.fillRect(0, 320, 404, 320)
+    return c.toDataURL('image/png').split(',')[1]!
+  })
+  await open()
+  const input = page.getByLabel('券面の画像')
+  await input.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('x') })
+  await expect(page.getByRole('alert')).toContainText('開けません')
+  await input.setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  const crop = page.locator('.face-view canvas')
+  const ends = () => crop.evaluate((c: HTMLCanvasElement) => [20, 620].map((x) => [...c.getContext('2d')!.getImageData(x, 200, 1, 1).data.slice(0, 3)].join()))
+  await expect.poll(ends).toEqual(['255,0,0', '0,0,255'])
+  await page.getByRole('button', { name: '回す' }).click()
+  await page.getByRole('button', { name: '回す' }).click()
+  await expect.poll(ends).toEqual(['0,0,255', '255,0,0'])
+  // 左右の色をまたいで囲むと、中は混ざった色になる。写真を動かしても、隠した所は付いてくる
+  await page.getByRole('button', { name: '番号を隠す' }).click()
+  const box = (await crop.boundingBox())!
+  const middle = () => crop.evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(320, 200, 1, 1).data.slice(0, 3)])
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.7, { steps: 4 })
+  await page.mouse.up()
+  const mixed = ([r, , b]: number[]) => r! > 40 && r! < 215 && b! > 40 && b! < 215
+  await expect.poll(async () => mixed(await middle())).toBe(true)
+  await page.getByRole('button', { name: '回す' }).click()
+  await expect.poll(async () => mixed(await middle())).toBe(true)
+  await page.getByRole('button', { name: '隠した所を戻す' }).click()
+  await expect.poll(async () => mixed(await middle())).toBe(false)
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect.poll(background).toContain('data:image/jpeg')
+  await page.getByRole('button', { name: '取り消す' }).click()
+  await expect.poll(background).toContain('rgb(224, 198, 132)')
 })
