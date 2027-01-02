@@ -4,6 +4,7 @@ import { KakeiboDB } from '../src/db/db'
 import { createRepository } from '../src/db/repository'
 import { accountBalance } from '../src/domain/accounts'
 import { DEFAULT_CARD } from '../src/domain/cards'
+import { inboxId } from '../src/domain/merchant'
 import { parseSuicaNotice, type RawNotice } from '../src/domain/notice'
 
 const OSAIFU = 'com.felicanetworks.mfm.main'
@@ -152,6 +153,25 @@ describe('モバイル Suica の取り込み', () => {
     ])
     expect(await charges()).toEqual([[2000, gold], [3000, gold]])
     expect((await txs()).map((t) => t.amount)).toEqual([200])
+  })
+
+  it('読めなかった頃に確認待ちになった通知を読み直すと、チャージになり、確認待ちを消しても残る', async () => {
+    const gold = await repo.saveAccount({ kind: 'card', name: 'テスト ゴールド' })
+    const n = named(2000, 'テストゴールドＶＩＳＡ（ＮＬ）', 'ＪＲ東日本モバイルＳｕｉｃａ', at(10))
+    // 0.6.4 までは、1 行に並んだ通知の利用先に金額まで含めて読んでいた
+    const merchant = 'JR東日本モバイルSuica ◇金額:2000円'
+    const old = inboxId('smbc-vpass-notice', `${n.postedAt}||${merchant}`)
+    await db.inboxItems.add({
+      id: old, source: 'smbc-vpass-notice', sourceKey: `${n.postedAt}||${merchant}`, date: '2027-02-10', amount: null, type: 'expense', merchant,
+      suggestedCategoryId: 'cat-transport', status: 'pending', mergedInto: null, transactionId: null, groupId: null, rawText: n.text, updatedAt: now,
+    })
+    await repo.ingestNotices([n])
+    expect(await charges()).toEqual([[2000, gold]])
+    await repo.ignoreInboxItem(old)
+    await repo.ingestNotices([n, enter(2500, at(11))])
+    expect(await charges()).toEqual([[2000, gold]])
+    expect(await txs()).toEqual([])
+    expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
   })
 
   it('Olive の利用を、通知に対応付けた別のカードの支払いにしない', async () => {
