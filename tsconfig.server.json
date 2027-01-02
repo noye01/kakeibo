@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.server.tsbuildinfo",
+    "lib": ["ES2024", "ESNext.Array"],
+    "types": ["node"]
+  },
+  "include": ["server", "vite.server.config.ts"]
+}

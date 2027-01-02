@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">家計簿</string>
+    <string name="notice_service_label">家計簿 (決済通知の自動記録)</string>
+</resources>

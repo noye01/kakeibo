@@ -7,6 +7,11 @@ export const toIsoDate = (d: Date): IsoDate =>
 
 export const today = (): IsoDate => toIsoDate(new Date())
 
+export const addDays = (date: IsoDate, delta: number): IsoDate => {
+  const [y, m, d] = date.split('-').map(Number)
+  return toIsoDate(new Date(y, m - 1, d + delta))
+}
+
 export const yearMonthOf = (date: IsoDate): YearMonth => date.slice(0, 7)
 
 export const currentYearMonth = (): YearMonth => yearMonthOf(today())
@@ -34,4 +39,20 @@ export const isIsoDate = (s: unknown): s is IsoDate => {
 export const formatYearMonth = (ym: YearMonth): string => {
   const [y, m] = ym.split('-').map(Number)
   return `${y}年${m}月`
+}
+
+export const formatMonthDay = (date: IsoDate): string => `${Number(date.slice(5, 7))}月${Number(date.slice(8))}日`
+
+/** from から to までの日数 */
+export const daysUntil = (from: IsoDate, to: IsoDate): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
+
+export const daysInMonth = (ym: YearMonth): number => {
+  const [y, m] = ym.split('-').map(Number)
+  return new Date(y, m, 0).getDate()
+}
+
+/** 今日、昨日、それより前は月日 */
+export const formatDay = (date: IsoDate, now: IsoDate): string => {
+  const n = daysUntil(date, now)
+  return n === 0 ? '今日' : n === 1 ? '昨日' : formatMonthDay(date)
 }

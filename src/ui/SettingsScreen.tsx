@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react'
-import { requestPersistentStorage } from '../db/db'
 import { parseBackup } from '../domain/backup'
 import { transactionsToCsv } from '../domain/csv'
 import { currentYearMonth, today } from '../domain/date'
 import { formatYen, parseAmount } from '../domain/money'
 import type { Category, TxType } from '../domain/types'
-import { useCategories, useRecurringRules } from './hooks'
+import { native } from '../native'
+import { sharing } from '../sync/client'
+import { useAccounts, useCategories, useRecurringRules } from './hooks'
+import { useMethods } from './method'
 import { repo } from './repo'
+import { ScreenHead } from './ScreenHead'
+import { SharingSection } from './SharingSection'
+import { requestPersistentStorage } from './storage'
 
 const LAST_BACKUP_KEY = 'kakeibo.lastBackupAt'
 
 const download = (filename: string, content: string, type: string) => {
+  // Android の WebView は blob URL のダウンロードに対応しないため、ネイティブ側の保存画面を使う
+  if (native) return native.saveFile(filename, type, content)
   const url = URL.createObjectURL(new Blob([content], { type }))
   const a = document.createElement('a')
   a.href = url
@@ -19,14 +26,50 @@ const download = (filename: string, content: string, type: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export function SettingsScreen() {
+export function SettingsScreen({ onBack }: { onBack: () => void }) {
   return (
     <section>
+      <ScreenHead title="設定" onBack={onBack} />
+      {sharing && <SharingSection />}
+      {native && <AutoRecordSection />}
       <BackupSection />
       <CategorySection type="expense" />
       <CategorySection type="income" />
       <RecurringSection />
     </section>
+  )
+}
+
+function AutoRecordSection() {
+  const [granted, setGranted] = useState(() => native?.hasNoticeAccess() ?? false)
+
+  useEffect(() => {
+    const refresh = () => setGranted(native?.hasNoticeAccess() ?? false)
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
+  return (
+    <div className="card">
+      <h3>支払いの自動記録</h3>
+      <p className="note">
+        PayPay、Vpass、三井住友銀行、おサイフケータイのアプリの通知だけを読み取ります。モバイル Suica は、乗車や買い物のたびに支出として記録し、チャージは支出に数えません。ほかの通知は保存しません。通信する相手は、共有を設定した場合の自宅の PC だけです。
+      </p>
+      <p>{granted ? '通知へのアクセス: 許可済み' : '通知へのアクセスが許可されていないため、自動記録は停止しています。'}</p>
+      <div className="row-actions">
+        <button type="button" onClick={() => native?.openNoticeSettings()}>通知へのアクセスを設定</button>
+        {!granted && <button type="button" onClick={() => native?.openAppSettings()}>アプリ情報を開く</button>}
+      </div>
+      {!granted && (
+        <p className="note">
+          「制限付き設定」と表示されて許可できない場合は、アプリ情報の右上のメニューから「制限付き設定を許可」を選び、もう一度設定してください。
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -70,7 +113,9 @@ function BackupSection() {
     <div className="card">
       <h3>バックアップ・端末間の移行</h3>
       <p className="note">
-        データはこの端末のブラウザ内にのみ保存されます。別端末へは JSON を書き出し、移行先で取り込んでください (更新日時が新しい方を採用してマージ)。
+        {sharing
+          ? 'データはこの端末と、共有を設定した自宅の PC にだけ保存されます。別の版の家計簿に入力した内容は、そちらで JSON を書き出し、ここで取り込むと移せます。JSON には、あなたの給与明細の内訳も含まれます。'
+          : 'データはこの端末のブラウザ内にのみ保存されます。別端末へは JSON を書き出し、移行先で取り込んでください (更新日時が新しい方を採用してマージ)。'}
       </p>
       <p className="note">最終バックアップ: {lastBackup ?? 'なし'} / ストレージ永続化: {persisted === null ? '確認中' : persisted ? '有効' : '未許可'}</p>
       <div className="row-actions">
@@ -149,6 +194,10 @@ function CategorySection({ type }: { type: TxType }) {
 
 function RecurringSection() {
   const rules = useRecurringRules()
+  const methods = useMethods()
+  const banks = useAccounts().filter((a) => a.kind === 'bank')
+  const cards = [...methods, ...banks]
+  const [accountId, setAccountId] = useState('')
   const categories = useCategories()
   const names = new Map(categories.map((c) => [c.id, c.name]))
   const [type, setType] = useState<TxType>('expense')
@@ -166,6 +215,7 @@ function RecurringSection() {
     const passed = Number(today().slice(8)) >= day
     await repo.saveRecurringRule({
       type, dayOfMonth: day, amount, categoryId: effectiveCat, memo: memo.trim(), active: true,
+      ...(accountId && type === 'expense' && { accountId }),
       lastGenerated: passed ? currentYearMonth() : null,
     })
     await repo.applyRecurring(today())
@@ -182,6 +232,15 @@ function RecurringSection() {
             <span>毎月 {r.dayOfMonth} 日</span>
             <span>{names.get(r.categoryId) ?? '(未分類)'} {r.memo}</span>
             <span className={`amt ${r.type}`}>{formatYen(r.amount)}</span>
+            {cards.length > 0 && r.type === 'expense' && (
+              <select
+                className="rule-card" aria-label={`${r.memo || names.get(r.categoryId) || ''}の支払い方法`} value={cards.some((c) => c.id === r.accountId) ? r.accountId : ''}
+                onChange={(e) => { const { accountId: _, ...rest } = r; repo.saveRecurringRule({ ...rest, ...(e.target.value && { accountId: e.target.value }) }) }}
+              >
+                <option value="">支払い方法の指定なし</option>
+                {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            )}
             <button type="button" onClick={() => repo.saveRecurringRule({ ...r, active: !r.active })}>
               {r.active ? '停止' : '再開'}
             </button>
@@ -200,8 +259,14 @@ function RecurringSection() {
         <select value={effectiveCat} onChange={(e) => setCategoryId(e.target.value)} aria-label="カテゴリ">
           {options.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <input inputMode="numeric" placeholder="金額" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
-        <input placeholder="メモ (例: 家賃)" value={memo} onChange={(e) => setMemo(e.target.value)} />
+        <input inputMode="numeric" placeholder="金額" aria-label="金額" value={amountText} onChange={(e) => setAmountText(e.target.value)} />
+        <input placeholder="メモ (例: 家賃)" aria-label="メモ" value={memo} onChange={(e) => setMemo(e.target.value)} />
+        {cards.length > 0 && type === 'expense' && (
+          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} aria-label="支払い方法">
+            <option value="">支払い方法の指定なし</option>
+            {cards.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        )}
         <button type="button" onClick={add} disabled={amount === null || !effectiveCat}>追加</button>
       </div>
       <p className="note">指定日を過ぎた月の取引はアプリ起動時に自動登録されます。</p>

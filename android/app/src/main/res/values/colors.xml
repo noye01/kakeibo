@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FFC83D</color>
+    <!-- src/index.css の背景色と同じ -->
+    <color name="background">#0D0F0E</color>
+</resources>
