@@ -27,6 +27,10 @@ describe('matchCard', () => {
     expect(matchCard('シルバーＶＩＳＡ（ＮＬ）', [account('x', 'card', 'ほかのシルバー')])).toBeUndefined()
     expect(matchCard('Ｏｌｉｖｅ／デビット', [both[0]!, both[2]!], 'gold')).toBeUndefined()
   })
+  it('券種の書かれていない Olive のデビットは、1 枚だけならそれにする', () => {
+    expect(matchCard('Olive/デビット', [account('d', 'debit', '三井住友オリーブ シルバー'), both[0]!])).toBe('d')
+    expect(matchCard('Olive/デビット', [account('d', 'debit', 'オリーブ シルバー'), account('e', 'debit', 'Olive ブロンズ')])).toBeUndefined()
+  })
   it('使い終えたカードは選ばない', () => {
     expect(matchCard('Ｏｌｉｖｅ／クレジット', [{ ...both[0]!, deletedAt: 1 }])).toBeUndefined()
   })

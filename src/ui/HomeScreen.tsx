@@ -228,10 +228,13 @@ function Pill({ left, over }: { left: number; over: boolean }) {
     return () => window.removeEventListener('scroll', update)
   }, [])
   return (
-    <div className={show ? 'pill show' : 'pill'} aria-hidden="true">
-      <span ref={glass} className="glass" />
-      <span>{over ? <><b className="n">{formatYen(left)}</b> 超過</> : <>あと <b className="n">{formatYen(left)}</b></>}</span>
-    </div>
+    <>
+      <div className="pill-back" aria-hidden="true" />
+      <div className={show ? 'pill show' : 'pill'} aria-hidden="true">
+        <span ref={glass} className="glass" />
+        <span>{over ? <><b className="n">{formatYen(left)}</b> 超過</> : <>あと <b className="n">{formatYen(left)}</b></>}</span>
+      </div>
+    </>
   )
 }
 

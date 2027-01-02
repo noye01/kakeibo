@@ -40,6 +40,9 @@ class NativeBridge(private val webView: AppWebView, private val host: Host) {
             .isNotificationListenerAccessGranted(ComponentName(context, PaymentNoticeService::class.java))
 
     @JavascriptInterface
+    fun mailHiddenAt(): String = NoticeStore.mailHiddenAt(context).toString()
+
+    @JavascriptInterface
     fun openNoticeSettings() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
 
     @JavascriptInterface

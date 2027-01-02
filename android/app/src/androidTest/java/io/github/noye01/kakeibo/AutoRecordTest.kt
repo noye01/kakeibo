@@ -4,6 +4,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -62,6 +64,30 @@ class AutoRecordTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             waitUntil("画面に反映されない") { pageText(scenario).contains("Suica の運賃") }
             assertTrue(pageText(scenario).contains("211"))
+        }
+    }
+
+    @Test
+    fun デビットの利用のメールだけを選び宛名と注意書きを除く() {
+        val sender = "smbc-debit@smbc-card.com"
+        val subject = "ご利用のお知らせ【三井住友カード】"
+        val items = "◇利用日 ：2027/02/10 09:10:11 ◇利用先 ：テストマート ◇利用金額：700円 ◇承認番号：000000"
+        val body = "見本 太郎 様 いつもＯｌｉｖｅフレキシブルペイをご利用頂きありがとうございます。 $items ※注意書き"
+        val kept = "いつもＯｌｉｖｅフレキシブルペイをご利用頂きありがとうございます。 $items"
+        assertEquals(kept, DebitMail.pick(sender, "$subject\n$body", null))
+        assertEquals(kept, DebitMail.pick(sender, subject, "$subject\n$body"))
+        assertEquals(kept, DebitMail.pick(sender, subject, body))
+        assertNull(DebitMail.pick("友人", "$subject\n$body", null))
+        assertNull(DebitMail.pick(sender, "別の件名\n$body", null))
+        assertNull(DebitMail.pick(sender, subject, null))
+    }
+
+    @Test
+    fun デビットの利用のメールを登録する() {
+        store.add(DebitMail.PACKAGE, "smbc-debit@smbc-card.com", "◇利用日 ：2027/02/10 09:10:11 ◇利用先 ：メール商店 ◇利用金額：731円", now())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitUntil("処理済みにならない") { store.pendingJson() == "[]" }
+            waitUntil("画面に反映されない") { pageText(scenario).contains("メール商店") }
         }
     }
 

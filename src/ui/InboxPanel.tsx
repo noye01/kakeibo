@@ -10,6 +10,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   'paypay-notice': 'PayPay',
   'smbc-vpass-notice': '三井住友カード',
   'smbc-bank-notice': '三井住友銀行アプリ',
+  'smbc-debit-mail': '三井住友カードのメール',
   'suica-notice': 'モバイル Suica',
   csv: '明細 CSV',
 }

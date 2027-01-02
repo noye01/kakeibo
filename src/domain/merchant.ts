@@ -11,8 +11,8 @@ export const budgetId = (fromMonth: string) => uuidv5(`budget|${fromMonth}`, NAM
 export const transferId = (itemId: string) => uuidv5(`transfer|${itemId}`, NAMESPACE)
 export const merchantRuleId = (merchantKey: string) => uuidv5(`merchant|${merchantKey}`, NAMESPACE)
 
-/** カード会社が店名の代わりに返す名称と、Suica の記録に付ける名称。別々の店が同じ名前になるため、学習にも推定にも使わない */
-const GENERIC = /^(?:(?:VISA|MASTERCARD|マスターカード)加盟店|SUICAの(?:運賃|支払い))$/
+/** カード会社が店名の代わりに返す名称 (iD のデビット払いは「iDデビット」) と、Suica の記録に付ける名称。別々の店が同じ名前になるため、学習にも推定にも使わない */
+const GENERIC = /^(?:(?:VISA|MASTERCARD|マスターカード)加盟店|IDデビット|SUICAの(?:運賃|支払い))$/
 
 /** 店名の表記ゆれと支店名を除いた照合用のキー。店を特定できない場合は空文字 */
 export const merchantKeyOf = (merchant: string): string => {

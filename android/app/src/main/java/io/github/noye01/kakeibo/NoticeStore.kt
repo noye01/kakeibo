@@ -68,6 +68,16 @@ class NoticeStore private constructor(context: Context) :
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
 
     companion object {
+        private const val PREFS = "notices"
+        private const val MAIL_HIDDEN_AT = "mailHiddenAt"
+
+        /** Android が内容を隠したため、メールの通知を読めなかった時刻。なければ 0 */
+        fun mailHiddenAt(context: Context): Long =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(MAIL_HIDDEN_AT, 0)
+
+        fun setMailHiddenAt(context: Context, at: Long) =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(MAIL_HIDDEN_AT, at).apply()
+
         @Volatile private var instance: NoticeStore? = null
 
         fun get(context: Context): NoticeStore =

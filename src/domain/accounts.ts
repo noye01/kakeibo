@@ -125,7 +125,7 @@ export const monthsToGoal = (g: SavingGoal): number | null => {
 }
 
 /** カードの名前のうち、同じカードでも表記が分かれる部分を除く */
-const cardKey = (name: string) => merchantKeyOf(name).replace(/SMBC/g, '三井住友').replace(/カード|クレジット|デビット|フレキシブルペイ|VISA|MASTERCARD|JCB|NL|[()/]/g, '')
+const cardKey = (name: string) => merchantKeyOf(name).replace(/SMBC/g, '三井住友').replace(/オリーブ/g, 'OLIVE').replace(/カード|クレジット|デビット|フレキシブルペイ|VISA|MASTERCARD|JCB|NL|[()/]/g, '')
 const isOlive = (name: string) => /OLIVE|オリーブ/.test(merchantKeyOf(name))
 
 /**
@@ -136,7 +136,6 @@ export const matchCard = (cardName: string, accounts: readonly Account[], byRout
   const text = cardName.normalize('NFKC')
   const olive = isOlive(text)
   const mode = text.includes('/') ? text.slice(text.lastIndexOf('/') + 1) : text
-  // デビットの文面は実物で確認していない。クレジットと同じ形と想定する
   const kinds: AccountKind[] =
     mode.includes('デビット') ? ['debit'] : mode.includes('クレジット') ? ['card'] : !olive ? ['card'] : text.includes('/') ? [] : ['card', 'debit']
   const usable = accounts.filter((a) => isActive(a) && kinds.includes(a.kind) && isOlive(a.name) === olive)
@@ -146,6 +145,8 @@ export const matchCard = (cardName: string, accounts: readonly Account[], byRout
     const own = cardKey(a.name)
     return (own.length >= 2 && key.includes(own)) || (own.startsWith('三井住友') && unbranded(own) !== '' && unbranded(own) === unbranded(key))
   })
+  // デビットの利用を知らせるメールには、券種が書かれていない
+  if (fits.length === 0 && key === 'OLIVE' && text.includes('/') && usable.length === 1) return usable[0]!.id
   const longest = Math.max(...fits.map((a) => cardKey(a.name).length))
   const best = fits.filter((a) => cardKey(a.name).length === longest)
   if (best.length === 1) return best[0]!.id
@@ -153,7 +154,20 @@ export const matchCard = (cardName: string, accounts: readonly Account[], byRout
 }
 
 /** カードや PayPay の通知なのに、何から払ったか決まっていない。黙って登録せず、確認を求める */
-export const lacksCard = (source: InboxItem['source'], accountId: string | undefined) => (source === 'smbc-vpass-notice' || source === 'paypay-notice') && !accountId
+export const lacksCard = (source: InboxItem['source'], accountId: string | undefined) => (source === 'smbc-vpass-notice' || source === 'smbc-debit-mail' || source === 'paypay-notice') && !accountId
+
+/**
+ * デビットのメールと、別の経路の記録が、支払い方法から見て別の支払いか。
+ * 店名がわからないことが多いため、同じ金額のクレジットや残高型の支払いとまとめないようにする。
+ */
+export const paidElsewhere = (mail: Pick<InboxItem, 'accountId'>, other: Pick<InboxItem, 'accountId'>, accounts: readonly Account[]): boolean => {
+  const a = accounts.find((x) => x.id === other.accountId)
+  if (!a) return false
+  if (a.kind === 'card' || a.kind === 'emoney') return true
+  if (!mail.accountId) return false
+  const own = settle(mail.accountId, accounts).accountId
+  return own !== mail.accountId && own !== settle(a.id, accounts).accountId
+}
 
 const forwards = (a: Account) => a.kind === 'debit' || a.kind === 'touch' || (a.kind === 'emoney' && a.countOnCharge === true)
 
