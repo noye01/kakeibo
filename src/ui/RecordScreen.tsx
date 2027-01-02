@@ -3,13 +3,12 @@ import { isActive } from '../domain/accounts'
 import { addDays, daysUntil, formatDay, isIsoDate } from '../domain/date'
 import { formatYen } from '../domain/money'
 import { frequentInputs } from '../domain/suggest'
-import type { Account, TxType } from '../domain/types'
+import type { TxType } from '../domain/types'
 import { sharing } from '../sync/client'
-import { faceProps } from './faces'
 import { Form } from './fields'
 import { useAccounts, useCategories, useData, useRecentTransactions, useVisibleCategories } from './hooks'
 import { categoryIcon, Icon } from './icons'
-import { useMethods } from './method'
+import { Plate, useMethods } from './method'
 import { repo } from './repo'
 import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
@@ -19,11 +18,6 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '消す'] 
 const MAX_DIGITS = 8
 const MAX_FREQUENT = 4
 const NO_METHOD = ''
-
-const payFace = (a: Account) => {
-  const { style, kind } = faceProps(a, true)
-  return { style, className: kind.trim() || undefined }
-}
 
 /** 金額、費目、支払い方法を選んで記録する。途中でやめたら何も残さない */
 export function RecordScreen({ onDone, onPayslip }: { onDone: () => void; onPayslip: () => void }) {
@@ -107,8 +101,8 @@ export function RecordScreen({ onDone, onPayslip }: { onDone: () => void; onPays
       {choices.length > 0 && (
         <div className="pay" role="group" aria-label={type === 'expense' ? '支払い方法' : '入金先'}>
           {choices.map((a) => (
-            <button key={a.id} type="button" aria-pressed={a === method} {...(a.kind === 'bank' ? {} : payFace(a))} onClick={() => setPicked(a === method ? NO_METHOD : a.id)}>
-              <span>{a.name}</span>
+            <button key={a.id} type="button" aria-pressed={a === method} onClick={() => setPicked(a === method ? NO_METHOD : a.id)}>
+              <Plate account={a} /><span>{a.name}</span>
             </button>
           ))}
         </div>

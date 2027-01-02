@@ -3,9 +3,10 @@ import { isActive, isMethod, KIND_LABEL, methodSpend, orderMethods } from '../do
 import { DEFAULT_CARD, summarizeCard } from '../domain/cards'
 import { daysUntil, formatMonthDay, yearMonthOf } from '../domain/date'
 import { formatAmount } from '../domain/money'
-import type { Account, Transaction } from '../domain/types'
+import type { Account, AccountKind, Transaction } from '../domain/types'
 import { faceProps } from './faces'
 import { useAccounts, useData, useRecentTransactions } from './hooks'
+import { Icon, type IconName } from './icons'
 
 /** 使っている支払い方法。固定したもの、最近使ったものの順 */
 export const useMethods = (): Account[] => {
@@ -65,23 +66,28 @@ interface FaceProps {
   pressed?: boolean
 }
 
-/** カードの券面。番号は持たない */
+const PLATE_ICON: Partial<Record<AccountKind, IconName>> = { bank: 'bank', card: 'card', debit: 'card', emoney: 'wallet', touch: 'phone', cash: 'pay' }
+
+/** 券面。実物の画像に文字を重ねない。画像がなければ、色と種類の絵で表す */
+export const Plate = ({ account }: { account: Account }) => {
+  const { style, kind } = faceProps(account)
+  return <i className={`plate${kind}`} style={style} aria-hidden="true">{!account.photo && <Icon name={PLATE_ICON[account.kind] ?? 'wallet'} />}</i>
+}
+
+/** 券面と、その外に置く名前や金額。番号は持たない */
 export function Face({ account, onClick, style, pressed }: FaceProps) {
   const { label, amount, note } = useMethodFigure()(account)
   const body = (
     <>
-      <span className="hd"><strong>{account.name}</strong><small>{KIND_LABEL[account.kind]}</small></span>
-      <span>
-        <small>{label}</small>
-        <span className="big n">{formatAmount(amount)}</span>
-        <small className="one">{note}</small>
+      <span className="cap">
+        <span className="hd"><strong>{account.name}</strong><b className="n">{formatAmount(amount)}</b></span>
+        <span className="hd"><small>{KIND_LABEL[account.kind]}</small><small>{label}</small></span>
       </span>
+      <Plate account={account} />
+      <small className="one">{note}</small>
     </>
   )
-  const look = faceProps(account)
-  const css = { ...look.style, ...style }
-  const name = `face${look.kind}`
-  return onClick ? <button type="button" className={name} style={css} aria-pressed={pressed} onClick={onClick}>{body}</button> : <div className={name} style={css}>{body}</div>
+  return onClick ? <button type="button" className="face" style={style} aria-pressed={pressed} onClick={onClick}>{body}</button> : <div className="face" style={style}>{body}</div>
 }
 
 /** その取引に使ったもの。デビットや iD は、結び付け先ではなく使ったものを返す */

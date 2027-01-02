@@ -271,7 +271,7 @@ function Transfers() {
       {transfers.map((t) => (
         <div key={t.id} className="item">
           <span><b>{name(t.fromAccountId)} → {name(t.toAccountId)}</b><small>{formatMonthDay(t.date)} {t.memo}</small></span>
-          <span className="r"><b className="n">{formatYen(t.amount)}</b><button type="button" className="txt" onClick={() => act('振替を取り消しました', () => repo.undoTransfer(t.id))}>{t.sourceAccountId === 'manual' ? '消す' : '確認待ちに戻す'}</button></span>
+          <span className="r with-action"><b className="n">{formatYen(t.amount)}</b><button type="button" className="txt" onClick={() => act('振替を取り消しました', () => repo.undoTransfer(t.id))}>{t.sourceAccountId === 'manual' ? '消す' : '確認待ちに戻す'}</button></span>
         </div>
       ))}
     </details>
@@ -280,11 +280,12 @@ function Transfers() {
 
 /* ---- カード ---- */
 
-const STEP = 58
+/** 重なったときに見せる高さ。名前と金額の行に、券面の上端のロゴを足す */
+const STEP = 106
 /** 開いた券面の下端と、次の券面の間 */
-const GAP = 2
-/** 券面の高さ。実物のカードと同じ縦横比にする。幅は .wal-box が決める */
-const FACE_HEIGHT = '63.05cqw'
+const GAP = 8
+/** 1 枚の高さ (.face と同じ計算)。券面の幅は .wal-box が決める */
+const FACE_HEIGHT = 'calc(63.05cqw + 86px)'
 
 function Cards({ onAdd, onOpenMethod }: { onAdd: () => void; onOpenMethod: (a: Account) => void }) {
   const accounts = useAccounts()
