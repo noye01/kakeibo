@@ -9,7 +9,7 @@ export const household = () => {
   }
   const base = { updatedAt: 1, deletedAt: null }
   const account = (id: string, kind: string, name: string, more = {}) => ({ id, kind, name, format: null, lastImportedOn: null, ...base, ...more })
-  const card = { closingDay: 31, paymentDay: 26, paymentMonthOffset: 1, annualFee: 0, feeMonth: 1, pointRateBp: 0, target: null, noticeSource: null }
+  const card = { closingDay: 31, paymentDay: 10, paymentMonthOffset: 1, annualFee: 0, feeMonth: 1, pointRateBp: 0, target: null, noticeSource: null }
   const tx = (id: string, days: number, amount: number, categoryId: string, accountId: string, memo: string, more = {}) =>
     ({ id, date: iso(days), type: 'expense', amount, categoryId, memo, accountId, createdAt: 1000 - days, ...base, ...more })
   const snap = (accountId: string, days: number, amount: number) => ({ id: `s-${accountId}-${days}`, accountId, date: iso(days), amount, source: 'manual', updatedAt: 1 })

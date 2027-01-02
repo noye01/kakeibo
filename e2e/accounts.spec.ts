@@ -130,15 +130,15 @@ test.describe('APK に同梱した券面', () => {
   test('Android 版: 用意したカードをまとめて追加し、直したり削除したりできる', async ({ page }) => {
     const method = (id: string, name: string, kind: string, card?: object) => ({ id, name, kind, link: 'みほん', ...(card && { card }) })
     await page.route('**/faces.json', (r) => r.fulfill({ json: [
-      { name: '兼用', photo: 'data:image/jpeg;base64,AAAA', kinds: ['card', 'debit'], patterns: ['みほん'], methods: [method('p1', 'みほん クレジット', 'card', { closingDay: 31, paymentDay: 26, paymentMonthOffset: 1 }), method('p2', 'みほん デビット', 'debit')] },
-      { name: '単独', photo: 'data:image/jpeg;base64,BBBB', kinds: ['card'], patterns: ['架空'], methods: [method('p3', '架空カード', 'card', { closingDay: 31, paymentDay: 27, paymentMonthOffset: 1 })] },
+      { name: '兼用', photo: 'data:image/jpeg;base64,AAAA', kinds: ['card', 'debit'], patterns: ['みほん'], methods: [method('p1', 'みほん クレジット', 'card', { closingDay: 15, paymentDay: 10, paymentMonthOffset: 1 }), method('p2', 'みほん デビット', 'debit')] },
+      { name: '単独', photo: 'data:image/jpeg;base64,BBBB', kinds: ['card'], patterns: ['架空'], methods: [method('p3', '架空カード', 'card', { closingDay: 20, paymentDay: 5, paymentMonthOffset: 1 })] },
     ] }))
     await page.addInitScript(() => Object.assign(window, { KakeiboNative: { pendingNotices: () => '[]', hasNoticeAccess: () => true, takePairingLink: () => '' } }))
     await page.goto('./')
     await openMoney(page, 'カード')
     const add = page.getByRole('button', { name: '件をまとめて追加する' })
     const faces = page.locator('.wal .face')
-    await expect(page.locator('.prepared')).toContainText('末日締め、翌月 26 日払い')
+    await expect(page.locator('.prepared')).toContainText('15 日締め、翌月 10 日払い')
     // 2 回続けて押しても、二重に登録しない
     await add.evaluate((b: HTMLElement) => { b.click(); b.click() })
     await expect(faces).toHaveCount(3)
@@ -159,7 +159,7 @@ test.describe('APK に同梱した券面', () => {
     }
     await open('架空カード')
     await page.getByRole('button', { name: '名前や結び付け先を変える' }).click()
-    await expect(page.getByLabel('引き落とし日')).toHaveValue('27')
+    await expect(page.getByLabel('引き落とし日')).toHaveValue('5')
     await page.getByRole('textbox', { name: '名前' }).fill('改名したもの')
     await page.getByLabel('引き落とし日').selectOption('10')
     await page.getByRole('button', { name: '保存する' }).click()

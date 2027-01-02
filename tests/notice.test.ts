@@ -33,9 +33,9 @@ describe('parseNotice', () => {
 
   // 形は実機で確認したもの。値は架空
   it.each(['　', '\n'])('三井住友カード: 「◇項目：値」を並べた通知 (区切り %j)', (sep) => {
-    const text = ['◇ご利用カード：テストゴールドＶＩＳＡ（ＮＬ）', '◇日時：2026/12/18 09:10', '◇利用先：テストマートＡ', '◇金額：1,500円'].join(sep)
+    const text = ['◇ご利用カード：テストシルバーＪＣＢ（Ｘ）', '◇日時：2026/12/18 09:10', '◇利用先：テストマートＡ', '◇金額：1,500円'].join(sep)
     expect(parseNotice(notice({ packageName: VPASS, title: 'ご利用のお知らせ', text }))).toMatchObject({
-      date: '2026-12-18', amount: 1500, merchant: 'テストマートA', cardName: 'テストゴールドVISA(NL)',
+      date: '2026-12-18', amount: 1500, merchant: 'テストマートA', cardName: 'テストシルバーJCB(X)',
     })
   })
 

@@ -146,9 +146,9 @@ describe('保存と取り消し', () => {
   it('カードからのチャージは支出に数えず、引き落としの額には入れる', async () => {
     const card = await repo.saveAccount({ kind: 'card', name: 'カード' })
     const pay = await repo.saveAccount({ kind: 'emoney', name: '残高', linkedAccountId: card })
-    await repo.addCharge(pay, '2027-01-02', 3000)
-    const s = summarizeCard(card, { ...DEFAULT_CARD, closingDay: 31, paymentDay: 26 }, [], [], '2027-01-02', await db.transfers.toArray())
-    expect(s.spend).toBe(3000)
+    await repo.addCharge(pay, '2027-01-02', 4000)
+    const s = summarizeCard(card, { ...DEFAULT_CARD, closingDay: 31, paymentDay: 10 }, [], [], '2027-01-02', await db.transfers.toArray())
+    expect(s.spend).toBe(4000)
     expect(await db.transactions.count()).toBe(0)
   })
 
