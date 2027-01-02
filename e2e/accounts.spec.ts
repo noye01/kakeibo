@@ -49,7 +49,7 @@ test('券面を、近い色か実物の画像に変える', async ({ page }) => 
     await face.click()
     await page.getByRole('button', { name: '券面を選ぶ' }).click()
   }
-  const background = () => face.evaluate((e) => getComputedStyle(e).backgroundImage)
+  const background = () => face.locator('.plate').evaluate((e) => getComputedStyle(e).backgroundImage)
   await open()
   await page.getByRole('button', { name: 'ゴールド', exact: true }).click()
   await page.getByRole('button', { name: '保存する' }).click()
@@ -110,7 +110,7 @@ test.describe('APK に同梱した券面', () => {
     await page.route('**/faces.json', (r) => r.fulfill({ json: [{ name: '見本の券面', photo, kinds: ['card', 'debit', 'emoney', 'touch'], patterns: [`^${name}$`] }] }))
     await page.addInitScript(() => Object.assign(window, { KakeiboNative: { pendingNotices: () => '[]', hasNoticeAccess: () => true, takePairingLink: () => '' } }))
     await page.reload()
-    const background = () => face.evaluate((e) => getComputedStyle(e).backgroundImage)
+    const background = () => face.locator('.plate').evaluate((e) => getComputedStyle(e).backgroundImage)
     await expect.poll(background).toContain('data:image/jpeg')
     // 色に変えたら、次の起動でも戻さない
     await face.click()
@@ -140,6 +140,11 @@ test.describe('APK に同梱した券面', () => {
     // 2 回続けて押しても、二重に登録しない
     await add.evaluate((b: HTMLElement) => { b.click(); b.click() })
     await expect(faces).toHaveCount(3)
+    // 名前や金額を、実物の画像に重ねない
+    expect(await faces.evaluateAll((all) => all.flatMap((f) => {
+      const p = f.querySelector('.plate')!.getBoundingClientRect()
+      return [...f.querySelectorAll('strong, b, small')].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > p.top && r.top < p.bottom }).map((e) => e.textContent)
+    }))).toEqual([])
     await page.reload()
     await openMoney(page, 'カード')
     await expect(faces).toHaveCount(3)

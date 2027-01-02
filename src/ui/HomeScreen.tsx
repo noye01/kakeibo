@@ -21,6 +21,9 @@ const RECENT_COUNT = 5
 const SLICES = 5
 const MONTHS = 6
 
+/** 横に並べた支払い方法の、1 枚分の幅と間隔 (.car .face) */
+const CARD_STEP = 304
+
 interface Props {
   visible: boolean
   onOpenInbox: () => void
@@ -265,7 +268,7 @@ function Methods({ onOpenMethod }: Pick<Props, 'onOpenMethod'>) {
   return (
     <>
       <div className="hd sec"><h3>支払い方法</h3></div>
-      <div className="car" onScroll={(e) => setAt(Math.min(methods.length - 1, Math.round(e.currentTarget.scrollLeft / 288)))}>
+      <div className="car" onScroll={(e) => setAt(Math.min(methods.length - 1, Math.round(e.currentTarget.scrollLeft / CARD_STEP)))}>
         {methods.map((a) => <Face key={a.id} account={a} onClick={() => onOpenMethod(a)} />)}
       </div>
       {methods.length > 1 && <div className="dots" aria-hidden="true">{methods.map((a, i) => <i key={a.id} className={i === at ? 'on' : undefined} />)}</div>}

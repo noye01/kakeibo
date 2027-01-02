@@ -14,6 +14,8 @@
   --fill: rgb(255 255 255 / 0.1);
   --line: rgb(255 255 255 / 0.1);
   --tile: rgb(255 255 255 / 0.07);
+  /* 重ねて置くため、透けない色にする */
+  --face: #1e211f;
   --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
   --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
   /* 下のバーに隠れない高さ */
@@ -77,6 +79,7 @@ body:has(.toast) main { padding-bottom: calc(var(--nav) + 110px); }
 .item small.up { color: var(--good); }
 .item small.down { color: var(--bad); }
 .row > b.n, .item .r { flex: none; text-align: end; }
+.item .with-action { display: flex; flex-direction: column; align-items: end; gap: 6px; }
 .ico { width: 38px; height: 38px; border-radius: 13px; display: grid; place-items: center; background: var(--fill); flex: none; }
 .ico .i, .dot .i { width: 19px; height: 19px; }
 .kv { display: flex; justify-content: space-between; gap: 16px; min-height: 50px; align-items: center; border-top: 1px solid var(--line); text-align: end; }
@@ -172,30 +175,25 @@ summary { text-decoration: underline rgb(255 255 255 / 0.4); text-underline-offs
 .count > span > * { display: block; }
 
 /* 券面 */
-.face { position: relative; display: flex; flex-direction: column; justify-content: space-between; aspect-ratio: 1.586; min-height: 184px; width: 100%; border-radius: 22px; padding: 18px; color: #fff; overflow: hidden; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1); }
-.light { color: #111; }
-.face .hd small { flex: none; }
-/* 実物の画像を敷いた券面。絵柄を隠さないよう、文字は左下の帯にまとめる。重なって上だけ見えるときは、名前を上に置く */
-.photo-face .hd > *, .plastic.photo-face > *, .face.photo-face > span:not(.hd) { padding: 3px 10px; border-radius: 12px; background: rgb(0 0 0 / 0.66); }
-.face.photo-face { justify-content: flex-end; align-items: flex-start; gap: 6px; padding: 12px; }
-.photo-face .hd { max-width: 100%; }
-.wal .photo-face[aria-pressed='false']:not(:last-child) { justify-content: space-between; }
-.wal .photo-face[aria-pressed='false']:not(:last-child) .hd { width: 100%; }
-.plastic.photo-face { aspect-ratio: 1.586; justify-content: flex-end; gap: 6px; padding: 12px; }
-.plastic.photo-face > * { align-self: start; }
-.face .hd { align-items: flex-start; }
-.face strong { font-size: 17px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
-.face .big { display: block; font-size: 29px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; }
-.face small { font-size: 13px; }
+/* 実物の画像を隠さないよう、文字は券面の外に置く */
+.plate { display: block; width: 100%; aspect-ratio: 1.586; border-radius: 16px; color: #fff; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), inset 0 0 0 1px rgb(255 255 255 / 0.1); }
+.plate.light { color: #111; }
+.plate .i { display: block; width: 26px; height: 26px; margin: 14px; opacity: 0.8; }
+.face { display: block; width: 100%; height: calc((100cqw - 16px) / 1.586 + 96px); border-radius: 22px; padding: 0 8px; background: var(--face); overflow: hidden; }
+.cap { display: flex; flex-direction: column; justify-content: center; height: 60px; padding: 0 8px; }
+.face small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.face strong { font-size: 16px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
+.cap b { flex: none; font-size: 20px; letter-spacing: -0.02em; line-height: 1.2; }
+.face > .one { display: block; padding: 8px 8px 0; }
 .car { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; margin: 12px -18px 0; padding: 0 18px; scrollbar-width: none; }
-.car .face { flex: 0 0 292px; scroll-snap-align: center; }
+.car .face { flex: 0 0 292px; height: auto; padding-bottom: 12px; scroll-snap-align: center; }
 .car .face:only-child { flex: 1; }
 .dots { display: flex; justify-content: center; gap: 6px; margin-top: 12px; }
 .dots i { width: 7px; height: 7px; border-radius: 4px; background: #4a4f4a; transition: width 0.25s, background 0.25s; }
 .dots i.on { width: 22px; background: var(--accent); }
 .wal-box { container-type: inline-size; margin-top: 14px; }
 .wal { position: relative; transition: height 0.45s var(--ease); }
-.wal .face { position: absolute; left: 0; top: 0; transition: translate 0.5s var(--ease); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 -6px 18px rgb(0 0 0 / 0.35); }
+.wal .face { position: absolute; left: 0; top: 0; transition: translate 0.5s var(--ease); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 -6px 18px rgb(0 0 0 / 0.45); }
 .bank { padding: 14px 0; }
 .bank + .bank { border-top: 1px solid var(--line); }
 .bank .hd b { font-size: 18px; }
@@ -253,8 +251,10 @@ input[type='range']::-moz-range-thumb { width: 44px; height: 30px; border: 0; bo
 .quick, .pay { display: flex; gap: 8px; overflow-x: auto; margin: 0 -18px; padding: 4px 18px; scrollbar-width: none; }
 .quick button { flex: none; min-height: 48px; padding: 0 16px; border-radius: 24px; background: var(--fill); font-size: 14px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pay { margin-top: 8px; }
-.pay button { flex: 0 0 104px; height: 60px; border-radius: 14px; padding: 8px 10px; font-size: 13px; font-weight: 600; background: linear-gradient(135deg, #343937, #1c201e); display: flex; align-items: flex-end; transition: scale 0.25s; scale: 0.94; }
+.pay button { flex: 0 0 104px; border-radius: 14px; padding: 6px; font-size: 13px; line-height: 1.3; font-weight: 600; text-align: center; background: var(--fill); transition: scale 0.25s; scale: 0.94; }
 .pay button[aria-pressed='true'] { scale: 1; outline: 3px solid var(--text); outline-offset: 2px; }
+.pay .plate { border-radius: 9px; margin-bottom: 5px; }
+.pay .plate .i { width: 18px; height: 18px; margin: 7px; }
 .pay button span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; }
 .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
 .keys button { height: 50px; border-radius: 18px; background: rgb(255 255 255 / 0.09); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16); font-size: 22px; text-align: center; transition: scale 0.12s, background 0.12s; }
@@ -298,6 +298,7 @@ select.field option { background: #26302b; color: #fff; }
 
 /* 券面を選ぶ */
 .face-view { margin-top: 14px; }
+.sheet .face { height: auto; padding-bottom: 12px; background: var(--fill); }
 .face-view canvas { display: block; width: 100%; border-radius: 22px; touch-action: none; cursor: grab; }
 .crop-tools { display: grid; grid-template-columns: 1fr 96px; gap: 14px; align-items: end; margin-top: 8px; }
 .crop-tools .ghost { margin: 0; }
@@ -400,9 +401,8 @@ select.field option { background: #26302b; color: #fff; }
 .inline-form { display: grid; gap: 10px; }
 .inline-form label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
-.plastic { display: flex; flex-direction: column; justify-content: space-between; gap: 24px; min-height: 150px; color: #fff; border-radius: 22px; padding: 18px; margin-top: 8px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5); }
-.plastic.light { color: #111; }
-.plastic > div { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 12px; font-size: 14px; }
+.plastic { margin-top: 8px; }
+.plastic > div { padding: 12px 8px 0; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 12px; font-size: 14px; }
 .plastic small { display: block; font-size: 13px; }
 .tile-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .breakdown { margin: 10px 0 0; }
