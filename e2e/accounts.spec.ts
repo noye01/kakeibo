@@ -93,3 +93,30 @@ test('券面を、近い色か実物の画像に変える', async ({ page }) => 
   await page.getByRole('button', { name: '取り消す' }).click()
   await expect.poll(background).toContain('rgb(224, 198, 132)')
 })
+
+test('Android 版: 同梱した券面を、まだ選んでいないカードにだけ割り当てる', async ({ page }) => {
+  await seed(page)
+  const face = page.locator('.car .face').first()
+  const name = (await face.locator('strong').textContent())!
+  const photo = (await page.evaluate(() => {
+    const c = Object.assign(document.createElement('canvas'), { width: 64, height: 40 })
+    c.getContext('2d')!.fillRect(0, 0, 64, 40)
+    return c.toDataURL('image/jpeg')
+  }))
+  await page.route('**/faces.json', (r) => r.fulfill({ json: [{ name: '見本の券面', photo, kinds: ['card', 'debit', 'emoney', 'touch'], patterns: [`^${name}$`] }] }))
+  await page.addInitScript(() => Object.assign(window, { KakeiboNative: { pendingNotices: () => '[]', hasNoticeAccess: () => true, takePairingLink: () => '' } }))
+  await page.reload()
+  const background = () => face.evaluate((e) => getComputedStyle(e).backgroundImage)
+  await expect.poll(background).toContain('data:image/jpeg')
+  // 色に変えたら、次の起動でも戻さない
+  await face.click()
+  await page.getByRole('button', { name: '券面を選ぶ' }).click()
+  await expect(page.getByRole('button', { name: '見本の券面' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'ゴールド', exact: true }).click()
+  await page.getByRole('button', { name: '保存する' }).click()
+  await expect.poll(background).toContain('rgb(224, 198, 132)')
+  await page.reload()
+  await expect(face).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(await background()).toContain('rgb(224, 198, 132)')
+})

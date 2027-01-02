@@ -6,6 +6,7 @@ import { db } from './db/db'
 import './index.css'
 import { ingestPendingNotices, native } from './native'
 import { syncNow } from './sync/client'
+import { applyBundledFaces } from './ui/bundledFaces'
 import { repo } from './ui/repo'
 
 // Android 版は画面を APK に同梱しているため、Service Worker は使わない
@@ -25,6 +26,7 @@ const start = () => {
       <App />
     </StrictMode>,
   )
+  applyBundledFaces(() => db.accounts.toArray()).catch(console.error)
 }
 // 初回起動で、データベースを作り終える前に始めた書き込みは、途中で確定してエラーになることがある
 db.open().catch(console.error).finally(start)

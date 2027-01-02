@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isAccount } from '../src/domain/backup'
-import { FACE_IDS, FACES, faceId, guessFace, type FaceLook } from '../src/ui/faces'
+import type { Account } from '../src/domain/types'
+import { type BundledFace, FACE_IDS, FACES, faceId, guessFace, type FaceLook, matchFaces } from '../src/ui/faces'
 
 const luminance = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
@@ -29,5 +30,25 @@ describe('券面', () => {
     expect(isAccount({ ...account, photo: 'data:image/jpeg;base64,AAAA' })).toBe(true)
     for (const photo of ['https://example.com/a.jpg', 'data:image/svg+xml;base64,AAAA', 'data:image/jpeg;base64,AA") , url("x', `data:image/jpeg;base64,${'A'.repeat(600_001)}`])
       expect(isAccount({ ...account, photo })).toBe(false)
+  })
+})
+
+describe('同梱した券面', () => {
+  const account = (name: string, over: Partial<Account> = {}): Account => ({ id: name, kind: 'card', name, format: null, lastImportedOn: null, updatedAt: 1, deletedAt: null, ...over })
+  const faces: BundledFace[] = [
+    { name: '一枚だけ', photo: 'A', kinds: ['card'], patterns: ['テスト.*ゴールド', 'テスト'], single: true },
+    { name: '兼用', photo: 'B', kinds: ['card', 'debit'], patterns: ['みほん'] },
+  ]
+  const match = (...accounts: Account[]) => matchFaces(faces, accounts).map(([a, f]) => `${a.name}:${f.name}`)
+  it('名前で決め、1 枚だけのカードは候補が複数なら割り当てない', () => {
+    expect(match(account('テスト ゴールド'), account('テスト2'))).toEqual(['テスト ゴールド:一枚だけ'])
+    expect(match(account('テスト'))).toEqual(['テスト:一枚だけ'])
+    expect(match(account('テスト1'), account('テスト2'))).toEqual([])
+    expect(match(account('みほん'), account('みほんデビット', { kind: 'debit' }))).toHaveLength(2)
+  })
+  it('選んだ券面、別の種別、削除済みは変えない', () => {
+    expect(match(account('みほん', { face: 'red' }), account('みほん', { photo: 'C' }), account('みほん銀行', { kind: 'bank' }), account('みほん', { deletedAt: 1 }))).toEqual([])
+    // 選び済みのカードも候補に数える
+    expect(match(account('テスト1', { face: 'red' }), account('テスト2'))).toEqual([])
   })
 })

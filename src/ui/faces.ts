@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { Account } from '../domain/types'
+import type { Account, AccountKind } from '../domain/types'
 
 /** 券面の色。実物の色に近づけたもので、ロゴや絵柄は含めない。色に状態の意味はない */
 export interface FaceLook {
@@ -60,3 +60,27 @@ export const faceProps = (a: Pick<Account, 'name' | 'face' | 'photo'>): { style:
   const id = faceId(a)
   return { style: { background: faceBackground(id) }, kind: 'light' in FACES[id] ? ' light' : '' }
 }
+
+/**
+ * APK に同梱した券面の画像。カード会社の著作物なので、リポジトリと CI の成果物には含めない。
+ * 手元のビルドで dist-android/faces.json を置いたときだけ使える。ないときは空になる
+ */
+export interface BundledFace {
+  name: string
+  /** data:image/jpeg の URL */
+  photo: string
+  kinds: readonly AccountKind[]
+  /** 支払い方法の名前に当てはめる正規表現。前から順に調べ、当てはまるものがあれば後は使わない */
+  patterns: readonly string[]
+  /** 1 枚しかないカード。候補が 2 つ以上あれば、どれか決められないため割り当てない */
+  single?: boolean
+}
+
+/** 券面をまだ選んでいない支払い方法に、名前から画像を決める */
+export const matchFaces = (faces: readonly BundledFace[], accounts: readonly Account[]): ReadonlyArray<readonly [Account, BundledFace]> =>
+  faces.flatMap((f) => {
+    const living = accounts.filter((a) => a.deletedAt === null && f.kinds.includes(a.kind))
+    const hits = f.patterns.map((p) => living.filter((a) => new RegExp(p, 'i').test(a.name.normalize('NFKC')))).find((x) => x.length > 0) ?? []
+    if (f.single && hits.length > 1) return []
+    return hits.filter((a) => !a.face && !a.photo).map((a) => [a, f] as const)
+  })
