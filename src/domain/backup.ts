@@ -135,6 +135,11 @@ const isCardSettings = (v: unknown) =>
   (v.target === null || isTarget(v.target)) &&
   (v.noticeSource === null || v.noticeSource === 'smbc-vpass-notice')
 
+/** 券面の画像の上限 (文字数)。640 x 404 の JPEG は、多くても 20 万文字ほど */
+const PHOTO_MAX = 600_000
+/** そのまま CSS に書くため、文字の種類まで確かめる */
+const isPhoto = (v: unknown) => isStr(v) && v.length <= PHOTO_MAX && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(v)
+
 const KINDS: readonly unknown[] = ['bank', 'card', 'debit', 'emoney', 'touch', 'cash', 'securities', 'stock', 'other']
 
 export const isAccount = (v: unknown): v is Account =>
@@ -150,6 +155,8 @@ export const isAccount = (v: unknown): v is Account =>
   isOptBool(v.pinned) &&
   isOptBool(v.countOnCharge) &&
   (v.principal === undefined || isYen(v.principal)) &&
+  isOptStr(v.face) &&
+  (v.photo === undefined || isPhoto(v.photo)) &&
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 

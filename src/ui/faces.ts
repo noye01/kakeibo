@@ -1,0 +1,62 @@
+import type { CSSProperties } from 'react'
+import type { Account } from '../domain/types'
+
+/** 券面の色。実物の色に近づけたもので、ロゴや絵柄は含めない。色に状態の意味はない */
+export interface FaceLook {
+  name: string
+  /** 左上から右下へ */
+  stops: readonly string[]
+  /** 明るい券面。文字を黒にする */
+  light?: boolean
+}
+export const FACES = {
+  graphite: { name: 'チャコール', stops: ['#343937', '#1c201e'] },
+  black: { name: 'ブラック', stops: ['#2c2d30', '#0a0a0b'] },
+  white: { name: 'ホワイト', stops: ['#fbfbf9', '#d5d9d6'], light: true },
+  silver: { name: 'シルバー', stops: ['#d6dade', '#a3a9ae'], light: true },
+  gold: { name: 'ゴールド', stops: ['#e0c684', '#ab8a45'], light: true },
+  goldGray: { name: 'ゴールドグレー', stops: ['#c2baa8', '#958d7b'], light: true },
+  green: { name: 'グリーン', stops: ['#0e7350', '#084a33'] },
+  pastel: { name: 'パステルグリーン', stops: ['#d3ebd2', '#98cca9'], light: true },
+  aurora: { name: 'オーロラ', stops: ['#dccbf0', '#a9d6e6', '#bdebd2'], light: true },
+  red: { name: 'レッド', stops: ['#d6002b', '#a00020'] },
+  orange: { name: 'オレンジ', stops: ['#c2410c', '#963107'] },
+  pink: { name: 'ピンク', stops: ['#f6cfda', '#e297b0'], light: true },
+  purple: { name: 'パープル', stops: ['#5f3da3', '#37236b'] },
+  blue: { name: 'ブルー', stops: ['#1b5cb0', '#12386f'] },
+  navy: { name: 'ネイビー', stops: ['#26356a', '#121a36'] },
+  brown: { name: 'ブラウン', stops: ['#6b5a50', '#403029'] },
+} as const satisfies Record<string, FaceLook>
+export type FaceId = keyof typeof FACES
+export const FACE_IDS = Object.keys(FACES) as FaceId[]
+
+/** 名前からの初期値。上から順に調べる。色が合わなければ、あとから選び直せる */
+const GUESS: ReadonlyArray<readonly [RegExp, FaceId]> = [
+  [/ゴールド|gold/i, 'gold'],
+  [/プラチナ|ブラック|platinum|black/i, 'black'],
+  [/olive|オリーブ/i, 'pastel'],
+  [/paypay\s*カード/i, 'black'],
+  [/paypay|ペイペイ|d\s*払い|d\s*カード|楽天ペイ|メルペイ/i, 'red'],
+  [/au\s*pay|au\s*ペイ/i, 'orange'],
+  [/suica|スイカ|りそな|三井住友|smbc|line|ファミペイ|ゆうちょ|view|ビュー/i, 'green'],
+  [/icoca|イコカ|みずほ|jcb|セゾン/i, 'blue'],
+  [/pasmo|パスモ|イオン|waon/i, 'pink'],
+  [/楽天|エポス|epos/i, 'silver'],
+  [/オリコ|orico|nanaco|amazon/i, 'black'],
+  [/三菱|ufj/i, 'red'],
+]
+export const guessFace = (name: string): FaceId => GUESS.find(([p]) => p.test(name))?.[1] ?? 'graphite'
+
+export const faceId = (a: Pick<Account, 'name' | 'face'>): FaceId => (a.face && Object.hasOwn(FACES, a.face) ? (a.face as FaceId) : guessFace(a.name))
+
+export const faceBackground = (id: FaceId): string => `linear-gradient(135deg, ${FACES[id].stops.join(', ')})`
+
+/** 画像の下側に重ねる影。金額を読めるようにする。上側は実物の見た目を残し、名前は帯に載せる */
+const SHADE = 'linear-gradient(180deg, transparent 40%, rgb(0 0 0 / 0.6) 54%, rgb(0 0 0 / 0.75))'
+
+/** 券面を敷く要素に渡す。画像は受け取るときに形式を検証している */
+export const faceProps = (a: Pick<Account, 'name' | 'face' | 'photo'>): { style: CSSProperties; kind: string } => {
+  if (a.photo) return { style: { background: `${SHADE}, center / cover url("${a.photo}")` }, kind: ' photo-face' }
+  const id = faceId(a)
+  return { style: { background: faceBackground(id) }, kind: 'light' in FACES[id] ? ' light' : '' }
+}

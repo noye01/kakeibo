@@ -53,8 +53,9 @@ const Empty = ({ text, action, onClick }: { text: string; action: string; onClic
 
 /* ---- 資産 ---- */
 
-const GROUP_COLOR: Record<AssetGroup, string> = { 貯金: '#4fc272', 'NISA・証券': '#6fb7ff', 持ち株会: '#b79cff', そのほか: '#ffc83d' }
-const GROUPS = Object.keys(GROUP_COLOR) as AssetGroup[]
+/** 内訳は、色ではなく明るさで分ける */
+const GROUP_SHADE: Record<AssetGroup, string> = { 貯金: '#f6f5f0', 'NISA・証券': '#aab0aa', 持ち株会: '#737a74', そのほか: '#4b514c' }
+const GROUPS = Object.keys(GROUP_SHADE) as AssetGroup[]
 const KIND_ICON: Partial<Record<AccountKind, IconName>> = { bank: 'bank', securities: 'chart', stock: 'team', emoney: 'wallet', cash: 'pay', other: 'bag' }
 const TREND_MONTHS = 6
 
@@ -82,8 +83,8 @@ function Assets({ onAdd, onOpenLoans }: { onAdd: () => void; onOpenLoans: () => 
           {groups.length > 0 && (
             <div className="tile">
               <h3>内訳</h3>
-              <div className="split" aria-hidden="true">{groups.map((g) => <i key={g.name} style={{ flexGrow: g.amount, background: GROUP_COLOR[g.name] }} />)}</div>
-              <div className="lgs">{groups.map((g, i) => <span key={g.name} className="lg" style={{ '--c': GROUP_COLOR[g.name] }}>{g.name} {shares[i]}%</span>)}</div>
+              <div className="split" aria-hidden="true">{groups.map((g) => <i key={g.name} style={{ flexGrow: g.amount, background: GROUP_SHADE[g.name] }} />)}</div>
+              <div className="lgs">{groups.map((g, i) => <span key={g.name} className="lg" style={{ '--c': GROUP_SHADE[g.name] }}>{g.name} {shares[i]}%</span>)}</div>
             </div>
           )}
           <div className="tile list">{assets.map((a) => <AssetRow key={a.id} account={a} onOpen={() => setOpen(a)} />)}</div>
@@ -102,7 +103,7 @@ function AssetRow({ account: a, onOpen }: { account: Account; onOpen: () => void
   const ago = b ? daysUntil(b.asOf, now) : 0
   return (
     <button type="button" className="item" onClick={onOpen}>
-      <Badge name={KIND_ICON[a.kind] ?? 'bag'} color={GROUP_COLOR[assetGroup(a)]} />
+      <Badge name={KIND_ICON[a.kind] ?? 'bag'} />
       <span><b>{a.name}</b><small>{KIND_LABEL[a.kind]}{b && `、${ago === 0 ? '今日' : formatMonthDay(b.asOf)}に確認`}</small></span>
       <span className="r">
         <b className="n">{b ? formatAmount(b.amount) : '未入力'}</b>
@@ -122,6 +123,7 @@ function Trend() {
   const at = shown.find((p) => p.month === picked) ?? shown.at(-1)
   const isNow = !at || at.i === TREND_MONTHS - 1
   const values = shown.map((p) => p.total)
+  const tone = change === null || change === 0 ? '#c3c8c2' : change > 0 ? 'var(--good)' : 'var(--bad)'
   const lo = Math.min(...values)
   const range = Math.max(...values) - lo || 1
   const x = (i: number) => 8 + i * 60.8
@@ -141,11 +143,11 @@ function Trend() {
       {isNow && change !== null && <span className={change < 0 ? 'n down' : 'n up'}>先月末より {formatSignedYen(change)}</span>}
       {shown.length > 1 ? (
         <svg className="chart" viewBox="0 0 320 136" role="img" aria-label={`資産の推移。${shown.map((p) => `${Number(p.month.slice(5))}月 ${formatAmount(p.total)}`).join('、')}`} onPointerDown={scrub} onPointerMove={scrub}>
-          <defs><linearGradient id="trend" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#86e8a4" stopOpacity=".45" /><stop offset="1" stopColor="#86e8a4" stopOpacity="0" /></linearGradient></defs>
+          <defs><linearGradient id="trend" x1="0" y1="0" x2="0" y2="1"><stop stopColor={tone} stopOpacity=".3" /><stop offset="1" stopColor={tone} stopOpacity="0" /></linearGradient></defs>
           <path d={`${line}L${x(shown.at(-1)!.i)} 112L${x(shown[0].i)} 112Z`} fill="url(#trend)" />
-          <path d={line} fill="none" stroke="#86e8a4" strokeWidth="3.5" strokeLinecap="round" />
+          <path d={line} fill="none" stroke={tone} strokeWidth="3.5" strokeLinecap="round" />
           <line x1={x(at!.i)} x2={x(at!.i)} y1="6" y2="112" stroke="#fff" strokeOpacity=".35" />
-          <circle cx={x(at!.i)} cy={y(at!.total)} r="7" fill="#fff" stroke="#2f8a4a" strokeWidth="4" />
+          <circle cx={x(at!.i)} cy={y(at!.total)} r="7" fill="#fff" stroke={tone} strokeWidth="4" />
           {points.map((p, i) => <text key={p.month} x={x(i)} y="132" textAnchor={i === 0 ? 'start' : i === TREND_MONTHS - 1 ? 'end' : 'middle'}>{Number(p.month.slice(5))}月</text>)}
         </svg>
       ) : <p className="m">推移のグラフは、2 か月分の金額がそろうと表示します。</p>}
@@ -153,8 +155,8 @@ function Trend() {
   )
 }
 
-const NEW_ASSETS: ReadonlyArray<readonly [string, AccountKind, string, string]> = [
-  ['銀行の貯金', 'bank', '', '#1f7d55'], ['NISA', 'securities', 'NISA', '#22699f'], ['持ち株会', 'stock', '持ち株会', '#6f45bd'], ['そのほか', 'other', '', '#80600f'],
+const NEW_ASSETS: ReadonlyArray<readonly [string, AccountKind, string]> = [
+  ['銀行の貯金', 'bank', ''], ['NISA', 'securities', 'NISA'], ['持ち株会', 'stock', '持ち株会'], ['そのほか', 'other', ''],
 ]
 
 function AddAssetSheet({ onClose }: { onClose: () => void }) {
@@ -164,7 +166,7 @@ function AddAssetSheet({ onClose }: { onClose: () => void }) {
       {(close) => pick ? <AssetForm kind={pick[1]} name={pick[2]} close={close} /> : (
         <>
           <h2>資産を追加</h2>
-          <div className="kinds">{NEW_ASSETS.map((k) => <button key={k[0]} type="button" style={{ background: k[3] }} onClick={() => setPick(k)}>{k[0]}</button>)}</div>
+          <div className="kinds">{NEW_ASSETS.map((k) => <button key={k[0]} type="button" onClick={() => setPick(k)}>{k[0]}</button>)}</div>
         </>
       )}
     </Sheet>
@@ -315,11 +317,11 @@ function Dues() {
         return (
           <div key={bank.id} className="bank">
             <div className="hd"><strong>{bank.name}</strong><b className="n">{amount === undefined ? '残高は未入力' : formatAmount(amount)}</b></div>
-            {amount !== undefined && <div className="track" aria-hidden="true"><i style={{ width: `${(Math.max(0, rest) / full) * 100}%`, background: '#4fc272' }} /><i className="due" style={{ width: `${(due / full) * 100}%` }} /></div>}
+            {amount !== undefined && <div className="track" aria-hidden="true"><i style={{ width: `${(Math.max(0, rest) / full) * 100}%`, background: 'var(--text)' }} /><i className={rest < 0 ? 'due short' : 'due'} style={{ width: `${(due / full) * 100}%` }} /></div>}
             {amount !== undefined && rest < 0 && due > 0 && <p className="err">引き落としに {formatYen(-rest)} 足りません</p>}
             <div className="lgs">
-              {amount !== undefined && rest >= 0 && <span className="lg" style={{ '--c': '#4fc272' }}>残る {formatYen(rest)}</span>}
-              {dues.map((d) => <span key={d.id} className="lg" style={{ '--c': '#ff7a66' }}>{formatMonthDay(d.date)} {d.name} {formatYen(d.amount)}</span>)}
+              {amount !== undefined && rest >= 0 && <span className="lg" style={{ '--c': 'var(--text)' }}>残る {formatYen(rest)}</span>}
+              {dues.map((d) => <span key={d.id} className="lg" style={{ '--c': rest < 0 ? 'var(--bad)' : '#737a74' }}>{formatMonthDay(d.date)} {d.name} {formatYen(d.amount)}</span>)}
               {dues.length === 0 && <span className="m">引き落としの予定なし</span>}
             </div>
           </div>
@@ -331,25 +333,18 @@ function Dues() {
 
 /* ---- 目標 ---- */
 
-const GOAL_LOOK: Record<GoalIcon, { name: string; top: string; bottom: string }> = {
-  car: { name: '車', top: '#2a6fb8', bottom: '#173f78' },
-  cat: { name: '猫', top: '#ad5419', bottom: '#6e2f10' },
-  trip: { name: '旅行', top: '#1f7a4b', bottom: '#0f452d' },
-  home: { name: '家', top: '#7450c4', bottom: '#3e2a7c' },
-}
-const OTHER_LOOK = { name: 'そのほか', top: '#56616a', bottom: '#333a40' }
+const GOAL_NAME: Record<GoalIcon, string> = { car: '車', cat: '猫', trip: '旅行', home: '家' }
 /** 全部たまっても、文字の上に水面の波が見えるように少し空ける */
 const FULL = 88
 
 function Tank({ goal }: { goal: SavingGoal }) {
   const now = yearMonthOf(useData().today)
-  const look = goal.icon ? GOAL_LOOK[goal.icon] : OTHER_LOOK
   const ratio = Math.min(1, goal.currentAmount / goal.targetAmount)
   const months = monthsToGoal(goal)
   return (
     <>
-      <span className="w" style={{ height: `${ratio * FULL}%`, background: `linear-gradient(180deg, ${look.top}, ${look.bottom})` }}>
-        <svg viewBox="0 0 400 12" preserveAspectRatio="none" aria-hidden="true"><path fill={look.top} d="M0 12V6q25-10 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0V12z" /></svg>
+      <span className="w" style={{ height: `${ratio * FULL}%`, }}>
+        <svg viewBox="0 0 400 12" preserveAspectRatio="none" aria-hidden="true"><path d="M0 12V6q25-10 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0V12z" /></svg>
       </span>
       <span className="tank-top"><span className="ico"><Icon name={goal.icon ?? 'bag'} /></span><b className="pc n">{Math.floor(ratio * 100)}%</b></span>
       <span className="foot">
@@ -411,8 +406,8 @@ function GoalSheet({ goal, onClose }: { goal?: SavingGoal; onClose: () => void }
           <>
             <h2>目標を追加</h2>
             <div className="kinds">
-              {[...(Object.entries(GOAL_LOOK) as Array<[GoalIcon, typeof OTHER_LOOK]>), ['other', OTHER_LOOK] as const].map(([id, k]) => (
-                <button key={id} type="button" style={{ background: `linear-gradient(135deg, ${k.bottom}, ${k.top})` }} onClick={() => { setIcon(id); if (id !== 'other') setName(k.name) }}>{k.name}</button>
+              {[...(Object.entries(GOAL_NAME) as Array<[GoalIcon, string]>), ['other', 'そのほか'] as const].map(([id, title]) => (
+                <button key={id} type="button" onClick={() => { setIcon(id); if (id !== 'other') setName(title) }}>{title}</button>
               ))}
             </div>
           </>
@@ -522,7 +517,7 @@ function LoanPlan({ loan }: { loan: Loan }) {
         ) : <p className="err">今の条件では、50 年以内に終わりません。</p>}
       </div>
       <div className="tile">
-        <div className="lgs"><span className="lg" style={{ '--c': '#ffc83d' }}>繰り上げた場合</span><span className="lg" style={{ '--c': '#c3c8c2' }}>今のまま</span></div>
+        <div className="lgs"><span className="lg" style={{ '--c': 'var(--good)' }}>繰り上げた場合</span><span className="lg" style={{ '--c': '#c3c8c2' }}>今のまま</span></div>
         <p className="m">期間を短くする方式の概算です。手数料、金利の変更、住宅ローン控除は含みません。残りは {formatMonthDay(loan.balanceOn)}に入力した額から、毎月の返済を引いて出しています。</p>
       </div>
       {editing && <LoanSheet loan={{ ...loan, ...plan }} onClose={() => setEditing(false)} />}
@@ -536,11 +531,11 @@ function LoanChart({ base, plan, end, planEnd }: { base: number[]; plan: number[
   const line = (points: number[]) => points.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('')
   return (
     <svg className="chart" viewBox="0 0 320 126" role="img" aria-label={`今のままなら${end}、繰り上げると${planEnd}に完済`}>
-      <defs><linearGradient id="loan" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#ffc83d" stopOpacity=".5" /><stop offset="1" stopColor="#ffc83d" stopOpacity="0" /></linearGradient></defs>
+      <defs><linearGradient id="loan" x1="0" y1="0" x2="0" y2="1"><stop stopColor="var(--good)" stopOpacity=".3" /><stop offset="1" stopColor="var(--good)" stopOpacity="0" /></linearGradient></defs>
       <path d={`${line(plan)}L0 100Z`} fill="url(#loan)" />
       <path d={line(base)} fill="none" stroke="#c3c8c2" strokeWidth="2" strokeDasharray="4 5" />
-      <path d={line(plan)} fill="none" stroke="#ffc83d" strokeWidth="4" strokeLinecap="round" />
-      <circle cx={x(plan.length - 1)} cy="100" r="7" fill="#ffc83d" stroke="#1a1d1b" strokeWidth="3" />
+      <path d={line(plan)} fill="none" stroke="var(--good)" strokeWidth="4" strokeLinecap="round" />
+      <circle cx={x(plan.length - 1)} cy="100" r="7" fill="var(--good)" stroke="#1a1d1b" strokeWidth="3" />
       <circle cx="312" cy="100" r="4" fill="#c3c8c2" />
       <text x="0" y="122">今</text>
       <text x="320" y="122" textAnchor="end">{end}</text>

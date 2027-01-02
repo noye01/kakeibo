@@ -46,6 +46,10 @@ const SCREENS: Record<string, (page: Page) => Promise<void>> = {
     await page.getByRole('button', { name: '年会費・特典・目標を見る' }).click()
   },
   支払い方法のシート: (page) => page.locator('.car .face').first().click(),
+  券面を選ぶ: async (page) => {
+    await page.locator('.car .face').first().click()
+    await page.getByRole('button', { name: '券面を選ぶ' }).click()
+  },
   ローンのシート: async (page) => {
     await openMoney(page, '返済')
     await page.getByRole('button', { name: /条件を変える/ }).click()

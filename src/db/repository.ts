@@ -85,7 +85,7 @@ interface MatchContext {
 
 /** 口座の変更。undefined を渡した項目は外す */
 export type AccountInput = { id?: string; kind: AccountKind; name: string } & Partial<
-  Pick<Account, 'linkedAccountId' | 'pinned' | 'countOnCharge' | 'principal' | 'endedOn'>
+  Pick<Account, 'linkedAccountId' | 'pinned' | 'countOnCharge' | 'principal' | 'endedOn' | 'face' | 'photo'>
 >
 
 /** 取り消しに渡す、1 回の操作の記録 */

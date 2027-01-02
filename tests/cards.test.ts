@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KakeiboDB } from '../src/db/db'
 import { createRepository } from '../src/db/repository'
 import { isAccount, parseBackup } from '../src/domain/backup'
-import { budgetFor, budgetStatus, dailyExpenses } from '../src/domain/budget'
+import { budgetFor, budgetState, dailyExpenses } from '../src/domain/budget'
 import { cardSpend, closingPeriod, DEFAULT_CARD, feePeriod, paymentDate, summarizeCard } from '../src/domain/cards'
 import type { RawNotice } from '../src/domain/notice'
-import type { CardSettings, Transaction } from '../src/domain/types'
+import type { CardSettings, RecurringRule, Transaction } from '../src/domain/types'
 
 const tx = (date: string, amount: number, over: Partial<Transaction> = {}): Transaction => ({
   id: `${date}-${amount}`, date, type: 'expense', amount, categoryId: 'cat-food', memo: '', createdAt: 0, updatedAt: 0, deletedAt: null, accountId: 'c', ...over,
@@ -19,9 +19,31 @@ describe('予算', () => {
     const list = [b('2027-01', 200_000), b('2027-03', 0), b('2026-11', 150_000)]
     expect(['2026-10', '2026-12', '2027-02', '2027-04'].map((m) => budgetFor(m, list))).toEqual([null, 150_000, 200_000, null])
   })
-  it('当日を含む経過日数で日割りする', () => {
-    expect(budgetStatus(200_000, 82_400, '2027-01-12')).toMatchObject({ remaining: 117_600, pace: 77_419 })
-    expect(budgetStatus(1000, 0, '2027-02-28').pace).toBe(1000)
+  describe('予算の状態', () => {
+    const tx = (amount: number, id = 't') => ({ id, type: 'expense', amount, date: '2027-01-02', deletedAt: null }) as Transaction
+    const rent = { id: 'r', active: true, deletedAt: null, type: 'expense', amount: 80_000, lastGenerated: null } as RecurringRule
+    const state = (txs: Transaction[], rules: RecurringRule[] = [], today = '2027-01-02') => budgetState(200_000, today, txs, rules)
+    it('1 日に使える額が、月の初めの 8 割を下回ると注意にする', () => {
+      expect(state([])).toBe('good')
+      expect(state([tx(45_000)])).toBe('good')
+      expect(state([tx(46_000)])).toBe('warn')
+      expect(state([tx(46_000)], [], '2027-01-20')).toBe('good')
+    })
+    it('予算を 1 円でも超えたら超過にする', () => {
+      expect(state([tx(200_000)])).toBe('warn')
+      expect(state([tx(200_001)])).toBe('bad')
+    })
+    it('定期の支払いは、登録の前後で判定を変えない', () => {
+      const made = { ...rent, lastGenerated: '2027-01' }
+      const paid = tx(80_000, 'rec-r-2027-01')
+      expect(state([], [rent])).toBe('good')
+      expect(state([paid], [made])).toBe('good')
+      expect(state([tx(30_000)], [rent])).toBe('warn')
+      expect(state([tx(30_000), paid], [made])).toBe('warn')
+    })
+    it('ほかの月、収入、削除した記録は数えない', () => {
+      expect(state([{ ...tx(999_999), date: '2026-12-31' }, { ...tx(999_999), type: 'income' }, { ...tx(999_999), deletedAt: 1 }])).toBe('good')
+    })
   })
   it('7 日間の支出は、収入と削除済みを除き、記録のない日を 0 にする', () => {
     const days = dailyExpenses('2027-01-03', 7, [tx('2026-12-28', 100), tx('2026-12-27', 9), tx('2027-01-03', 5), tx('2027-01-03', 7, { type: 'income' }), tx('2027-01-02', 8, { deletedAt: 1 })])

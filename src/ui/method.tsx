@@ -4,25 +4,8 @@ import { DEFAULT_CARD, summarizeCard } from '../domain/cards'
 import { daysUntil, formatMonthDay, yearMonthOf } from '../domain/date'
 import { formatAmount } from '../domain/money'
 import type { Account, Transaction } from '../domain/types'
+import { faceProps } from './faces'
 import { useAccounts, useData, useRecentTransactions } from './hooks'
-
-const FACES = [
-  'linear-gradient(135deg, #0c5a3e, #1f7d55 70%, #37804a)',
-  'linear-gradient(135deg, #3a2c8f, #6f45bd 60%, #a04f86)',
-  'linear-gradient(135deg, #12477f, #22699f 65%, #2e7c8f)',
-  'linear-gradient(135deg, #8a2824, #b03f22 60%, #a65f1a)',
-  'linear-gradient(135deg, #654806, #80600f 65%, #8f6c20)',
-  'linear-gradient(135deg, #333a40, #56616a 65%, #66727a)',
-]
-
-/** 登録した順に色を割り当てる。終了や並べ替えで、ほかの色は変わらない */
-export const useFaceColor = (): ((id: string) => string) => {
-  const accounts = useAccounts()
-  return useMemo(() => {
-    const ids = accounts.filter(isMethod).map((a) => a.id)
-    return (id) => FACES[Math.max(0, ids.indexOf(id)) % FACES.length]
-  }, [accounts])
-}
 
 /** 使っている支払い方法。固定したもの、最近使ったものの順 */
 export const useMethods = (): Account[] => {
@@ -84,11 +67,10 @@ interface FaceProps {
 
 /** カードの券面。番号は持たない */
 export function Face({ account, onClick, style, pressed }: FaceProps) {
-  const color = useFaceColor()
   const { label, amount, note } = useMethodFigure()(account)
   const body = (
     <>
-      <span className="hd"><strong>{account.name}</strong><span className="chip" /></span>
+      <span className="hd"><strong>{account.name}</strong><small>{KIND_LABEL[account.kind]}</small></span>
       <span>
         <small>{label}</small>
         <span className="big n">{formatAmount(amount)}</span>
@@ -96,8 +78,10 @@ export function Face({ account, onClick, style, pressed }: FaceProps) {
       </span>
     </>
   )
-  const css = { background: color(account.id), ...style }
-  return onClick ? <button type="button" className="face" style={css} aria-pressed={pressed} onClick={onClick}>{body}</button> : <div className="face" style={css}>{body}</div>
+  const look = faceProps(account)
+  const css = { ...look.style, ...style }
+  const name = `face${look.kind}`
+  return onClick ? <button type="button" className={name} style={css} aria-pressed={pressed} onClick={onClick}>{body}</button> : <div className={name} style={css}>{body}</div>
 }
 
 /** その取引に使ったもの。デビットや iD は、結び付け先ではなく使ったものを返す */

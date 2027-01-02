@@ -3,11 +3,12 @@ import { isActive } from '../domain/accounts'
 import { addDays, daysUntil, formatDay, isIsoDate } from '../domain/date'
 import { formatYen } from '../domain/money'
 import { frequentInputs } from '../domain/suggest'
-import type { TxType } from '../domain/types'
+import type { Account, TxType } from '../domain/types'
+import { faceProps } from './faces'
 import { Form } from './fields'
-import { useAccounts, useAllCategories, useCategories, useData, useRecentTransactions, useVisibleCategories } from './hooks'
-import { categoryLook, Icon } from './icons'
-import { useFaceColor, useMethods } from './method'
+import { useAccounts, useCategories, useData, useRecentTransactions, useVisibleCategories } from './hooks'
+import { categoryIcon, Icon } from './icons'
+import { useMethods } from './method'
 import { repo } from './repo'
 import { Segmented } from './Segmented'
 import { Sheet } from './Sheet'
@@ -17,6 +18,11 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '消す'] 
 const MAX_DIGITS = 8
 const MAX_FREQUENT = 4
 const NO_METHOD = ''
+
+const payFace = (a: Account) => {
+  const { style, kind } = faceProps(a)
+  return { style, className: kind.trim() || undefined }
+}
 
 /** 金額、費目、支払い方法を選んで記録する。途中でやめたら何も残さない */
 export function RecordScreen({ onDone }: { onDone: () => void }) {
@@ -28,9 +34,7 @@ export function RecordScreen({ onDone }: { onDone: () => void }) {
   const [categoryId, setCategoryId] = useState('')
   const [memo, setMemo] = useState('')
   const categories = useVisibleCategories(type)
-  const all = useAllCategories()
   const category = categories.find((c) => c.id === categoryId) ?? categories[0]
-  const color = useFaceColor()
 
   const methods = useMethods()
   const banks = useAccounts().filter((a) => a.kind === 'bank' && isActive(a))
@@ -91,20 +95,17 @@ export function RecordScreen({ onDone }: { onDone: () => void }) {
         }}
       />
       <div className="cats" role="group" aria-label="費目">
-        {categories.map((c) => {
-          const look = categoryLook(c.id, all)
-          return (
-            <button key={c.id} type="button" aria-pressed={c === category} onClick={() => setCategoryId(c.id)}>
-              <span className="dot" style={{ background: look.color }}><Icon name={look.icon} /></span>
-              <span>{c.name}</span>
-            </button>
-          )
-        })}
+        {categories.map((c) => (
+          <button key={c.id} type="button" aria-pressed={c === category} onClick={() => setCategoryId(c.id)}>
+            <span className="dot"><Icon name={categoryIcon(c.id)} /></span>
+            <span>{c.name}</span>
+          </button>
+        ))}
       </div>
       {choices.length > 0 && (
         <div className="pay" role="group" aria-label={type === 'expense' ? '支払い方法' : '入金先'}>
           {choices.map((a) => (
-            <button key={a.id} type="button" aria-pressed={a === method} style={{ background: a.kind === 'bank' ? '#2c5b3c' : color(a.id) }} onClick={() => setPicked(a === method ? NO_METHOD : a.id)}>
+            <button key={a.id} type="button" aria-pressed={a === method} {...(a.kind === 'bank' ? {} : payFace(a))} onClick={() => setPicked(a === method ? NO_METHOD : a.id)}>
               <span>{a.name}</span>
             </button>
           ))}
