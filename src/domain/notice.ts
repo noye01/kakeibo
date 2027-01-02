@@ -29,6 +29,38 @@ const SOURCE_BY_PACKAGE: Record<string, InboxSource> = {
   'jp.co.smbc.direct': 'smbc-bank-notice',
 }
 
+/** おサイフケータイ アプリ。モバイル Suica の入出場と支払いを通知する */
+const OSAIFU = 'com.felicanetworks.mfm.main'
+
+/** モバイル Suica の通知。「支払いなし 残高:1,000円」(入場など) か「-200円 残高:800円」の形で届く */
+export interface SuicaNotice {
+  sourceKey: string
+  date: IsoDate
+  postedAt: number
+  /** 支払った額。支払いがなければ 0 */
+  spent: number
+  /** 改札の入場のように、支払いがないことを示す通知 */
+  noPayment: boolean
+  balance: number
+}
+
+export const parseSuicaNotice = (n: RawNotice): SuicaNotice | null => {
+  if (n.packageName !== OSAIFU) return null
+  const text = `${n.title}\n${n.text}`.normalize('NFKC')
+  if (!/モバイル\s*Suica/i.test(text)) return null
+  const balance = /残高\s*:\s*[¥¥]?([\d,]+)/.exec(text)?.[1]
+  if (!balance) return null
+  const spent = /[-−‐]\s*[¥¥]?([\d,]+)\s*円/.exec(text)?.[1]
+  return {
+    sourceKey: `${n.postedAt}|${spent ?? ''}|${balance}`,
+    date: toIsoDate(new Date(n.postedAt)),
+    postedAt: n.postedAt,
+    spent: toAmount(spent) ?? 0,
+    noPayment: text.includes('支払いなし'),
+    balance: Number(balance.replaceAll(',', '')),
+  }
+}
+
 /** 支払いが成立していない、または支出ではない通知 */
 const NOT_SPENDING =
   /できません|できなかった|できず|失敗|承認され(?:ず|ません)|キャンセル|取り?消|返金|返品|チャージ|送金|送りました|受け取|入金|出金|引き落とし|請求金?額|お支払い金額(?:の|が)?確定/

@@ -55,7 +55,7 @@ export interface RecurringRule {
 }
 
 /** 取り込み元。通知はアプリごとに分ける (同じ支払いが複数の経路で届くため) */
-export type InboxSource = 'paypay-notice' | 'smbc-vpass-notice' | 'smbc-bank-notice' | 'csv'
+export type InboxSource = 'paypay-notice' | 'smbc-vpass-notice' | 'smbc-bank-notice' | 'suica-notice' | 'csv'
 
 /** pending: 確認待ち / accepted: 取引として登録済み / ignored: 登録しない / merged: 別の経路の記録に統合 */
 export type InboxStatus = 'pending' | 'accepted' | 'ignored' | 'merged'

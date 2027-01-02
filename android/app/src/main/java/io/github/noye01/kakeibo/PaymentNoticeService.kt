@@ -29,11 +29,12 @@ class PaymentNoticeService : NotificationListenerService() {
     }
 
     companion object {
-        /** src/domain/notice.ts の SOURCE_BY_PACKAGE と一致させる */
+        /** src/domain/notice.ts の SOURCE_BY_PACKAGE と OSAIFU に一致させる */
         private val PACKAGES = setOf(
             "jp.ne.paypay.android.app",
             "com.smbc_card.vpass",
             "jp.co.smbc.direct",
+            "com.felicanetworks.mfm.main",
             BuildConfig.TEST_NOTICE_PACKAGE,
         ) - ""
 

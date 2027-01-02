@@ -11,8 +11,8 @@ export const budgetId = (fromMonth: string) => uuidv5(`budget|${fromMonth}`, NAM
 export const transferId = (itemId: string) => uuidv5(`transfer|${itemId}`, NAMESPACE)
 export const merchantRuleId = (merchantKey: string) => uuidv5(`merchant|${merchantKey}`, NAMESPACE)
 
-/** カード会社が店名の代わりに返す名称。別々の店が同じ名前になるため、学習にも推定にも使わない */
-const GENERIC = /^(?:VISA|MASTERCARD|マスターカード)加盟店$/
+/** カード会社が店名の代わりに返す名称と、Suica の記録に付ける名称。別々の店が同じ名前になるため、学習にも推定にも使わない */
+const GENERIC = /^(?:(?:VISA|MASTERCARD|マスターカード)加盟店|SUICAの(?:運賃|支払い))$/
 
 /** 店名の表記ゆれと支店名を除いた照合用のキー。店を特定できない場合は空文字 */
 export const merchantKeyOf = (merchant: string): string => {
@@ -67,6 +67,8 @@ export const findSamePayment = (
   // その経路の記録が既に統合されている支払いには、もう 1 件を重ねない
   const taken = new Set(accepted.filter((a) => a.source === item.source && a.mergedInto).map((a) => a.mergedInto))
   return accepted.filter((a) => {
+    // Suica の残高からの支払いは、カードや PayPay の通知には出ない
+    if (a.source === 'suica-notice') return false
     if (a.status !== 'accepted' || a.source === item.source || a.amount !== item.amount || taken.has(a.id)) return false
     if (daysBetween(a.date, item.date) > MERGE_WINDOW_DAYS) return false
     const other = payeeKey(a.merchant)

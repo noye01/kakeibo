@@ -55,6 +55,16 @@ class AutoRecordTest {
         }
     }
 
+    @Test
+    fun モバイルSuicaの入場と出場の通知から運賃を登録する() {
+        store.add(OSAIFU, "モバイルSuica", "支払いなし 残高:5,000円", now() - 60_000)
+        store.add(OSAIFU, "モバイルSuica", "-211円 残高:4,789円", now())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitUntil("画面に反映されない") { pageText(scenario).contains("Suica の運賃") }
+            assertTrue(pageText(scenario).contains("211"))
+        }
+    }
+
     private fun now() = System.currentTimeMillis()
 
     private fun pageText(scenario: ActivityScenario<MainActivity>): String {
@@ -85,5 +95,6 @@ class AutoRecordTest {
 
     private companion object {
         const val PAYPAY = "jp.ne.paypay.android.app"
+        const val OSAIFU = "com.felicanetworks.mfm.main"
     }
 }

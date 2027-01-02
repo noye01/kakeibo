@@ -1,6 +1,6 @@
 import { v7 as uuidv7 } from 'uuid'
 import Dexie from 'dexie'
-import { settle } from '../domain/accounts'
+import { accountBalance, isActive, settle } from '../domain/accounts'
 import { buildBackup, mergeById, type Backup } from '../domain/backup'
 import { budgetFor } from '../domain/budget'
 import { addDays, addMonths } from '../domain/date'
@@ -21,7 +21,7 @@ import {
   MERGE_WINDOW_DAYS,
   transferId,
 } from '../domain/merchant'
-import { parseNotice, type RawNotice } from '../domain/notice'
+import { parseNotice, parseSuicaNotice, type RawNotice, type SuicaNotice } from '../domain/notice'
 import { closingBalance, isSalary, mayBeTransfer, withKeys, type Statement } from '../domain/statement'
 import type {
   Account,
@@ -74,6 +74,20 @@ export interface StatementSummary extends IngestSummary {
   known: number
   unreadable: number
 }
+
+/** モバイル Suica の通知の続きを読むための記録。端末ごとに持ち、同期しない */
+interface SuicaState {
+  key: 'suica'
+  /** 最後に処理した通知の時刻 */
+  postedAt: number
+  /** 入場した時刻。改札の中にいなければ null */
+  enteredAt: number | null
+  /** 残高を追っている支払い方法 */
+  accountId: string | null
+}
+/** 入場から出場までとみなす最長の時間。出場の通知を取りこぼしても、翌日の買い物を運賃にしない */
+const MAX_RIDE_MS = 4 * 3_600_000
+const SUICA_NAME = /suica|スイカ/i
 
 /** 取り込み 1 回の間に使う、照合相手の索引 */
 interface MatchContext {
@@ -179,7 +193,8 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       amount,
       categoryId,
       memo: item.merchant,
-      createdAt: prev?.createdAt ?? clock(),
+      // Suica の残高は通知の時点の値なので、後から確認した支払いも、その残高に含まれるものとして扱う
+      createdAt: prev?.createdAt ?? (item.source === 'suica-notice' ? item.updatedAt : clock()),
       ...(prev ? prev.createdBy !== undefined && { createdBy: prev.createdBy } : await createdBy()),
       updatedAt: after(prev?.updatedAt),
       deletedAt: null,
@@ -245,6 +260,114 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
       ...(!rule && (await createdBy())), ...(account && settle(account, await db.accounts.toArray())),
     })
     return id
+  }
+
+  /** 使った日に数える、ただ 1 つの Suica。複数あるときは、どれの通知か決められない */
+  const suicaAccount = (accounts: readonly Account[]): Account | undefined => {
+    const found = accounts.filter((a) => a.kind === 'emoney' && isActive(a) && SUICA_NAME.test(a.name.normalize('NFKC')))
+    return found.length === 1 ? found[0] : undefined
+  }
+
+  /** カードや銀行の記録が Suica へのチャージなら、チャージ先を返す。チャージした日に数える設定なら支出のままにする */
+  const chargedSuica = async (item: InboxItem): Promise<Account | undefined> => {
+    if (item.type !== 'expense' || !/^(?:モバイル)?SUICA/.test(merchantKeyOf(item.merchant))) return undefined
+    const suica = suicaAccount(await db.accounts.toArray())
+    return suica?.countOnCharge || suica?.id === item.accountId ? undefined : suica
+  }
+
+  /** チャージを振替として記録する。残高の増加や別の経路から記録済みなら、チャージ元だけを正しくする */
+  const recordCharge = async (item: InboxItem, suica: Account, from: string | null): Promise<void> => {
+    const taken = new Set(
+      (await db.inboxItems.filter((i) => i.transferId !== undefined && i.source === item.source && i.accountId === item.accountId).toArray()).map((i) => i.transferId),
+    )
+    const [same] = (await db.transfers.toArray())
+      .filter((t) => t.deletedAt === null && t.toAccountId === suica.id && t.amount === item.amount && !taken.has(t.id) && daysBetween(t.date, item.date) <= MERGE_WINDOW_DAYS)
+      .sort((a, b) => daysBetween(a.date, item.date) - daysBetween(b.date, item.date))
+    const id = same?.id ?? transferId(item.id)
+    if (!same) {
+      const prev = await db.transfers.get(id)
+      await db.transfers.put({
+        id, date: item.date, amount: item.amount!, fromAccountId: from, toAccountId: suica.id,
+        sourceAccountId: item.accountId ?? suica.id, memo: 'チャージ', updatedAt: after(prev?.updatedAt), deletedAt: null,
+      })
+    } else if (from && same.fromAccountId !== from) {
+      const updatedAt = after(same.updatedAt)
+      await db.transfers.update(id, { fromAccountId: from, updatedAt })
+      // 同じ日の残高に含まれている振替なので、残高より新しい記録にしない
+      const snapshot = await db.balanceSnapshots.get(balanceId(suica.id, same.date))
+      if (snapshot && snapshot.updatedAt > same.updatedAt) await db.balanceSnapshots.update(snapshot.id, { updatedAt: Math.max(updatedAt, snapshot.updatedAt) + 1 })
+    }
+    const { reason: _, ...rest } = item
+    await db.inboxItems.put({ ...rest, status: 'ignored', transferId: id, rawText: '', updatedAt: after(item.updatedAt) })
+  }
+
+  /**
+   * モバイル Suica の通知を 1 件取り込む。
+   * 支払いは支出、残高の増加はチャージ (振替)、通知のない減少は確認待ちにする。
+   */
+  const ingestSuica = async (n: SuicaNotice, rawText: string, out: IngestSummary): Promise<void> => {
+    const states = db.table<SuicaState, string>('meta')
+    const state = await states.get('suica')
+    if (state && n.postedAt <= state.postedAt) return
+    if (!state && !(await db.accounts.toArray()).some((a) => a.deletedAt === null && SUICA_NAME.test(a.name.normalize('NFKC'))))
+      await db.accounts.add({ id: uuidv7(), kind: 'emoney', name: 'Suica', format: null, lastImportedOn: null, updatedAt: clock(), deletedAt: null })
+    const suica = suicaAccount(await db.accounts.toArray())
+    const first = state?.accountId !== suica?.id
+    const riding = state?.enteredAt != null && n.postedAt - state.enteredAt <= MAX_RIDE_MS
+    await states.put({
+      key: 'suica', postedAt: n.postedAt, accountId: suica?.id ?? null,
+      // 定期券の区間内では出場も「支払いなし」になるため、続けて届いたら出場とみなす
+      enteredAt: n.noPayment && !riding ? n.postedAt : null,
+    })
+    if (suica?.countOnCharge) {
+      // 乗車ごとに記録し始めるときに一度だけ切り替える。その後にチャージ日へ戻したら、二重に数えないよう何も記録しない
+      if (!first) return
+      await db.accounts.update(suica.id, { countOnCharge: false, updatedAt: after(suica.updatedAt) })
+    }
+
+    const now = clock()
+    const record = async (key: string, amount: number, category: string, merchant: string, status: 'ride' | 'paid' | 'missed') => {
+      const id = inboxId('suica-notice', key)
+      if (await db.inboxItems.get(id)) return
+      const categoryId = await usableCategory(category, 'expense')
+      const item: InboxItem = {
+        id, source: 'suica-notice', sourceKey: key, date: n.date, amount, type: 'expense', merchant, suggestedCategoryId: categoryId,
+        status: 'pending', mergedInto: null, transactionId: null, groupId: null, updatedAt: now,
+        rawText: status === 'missed' ? `通知のない支払いの合計です。前回の残高との差から計算しました。\n${rawText}` : '',
+        ...(suica && { accountId: suica.id }),
+      }
+      if (status === 'missed') {
+        await db.inboxItems.add(item)
+        out.pending++
+      } else {
+        await accept(item, amount, categoryId, status === 'paid')
+        out.accepted++
+      }
+    }
+
+    if (suica && !first) {
+      const expected = accountBalance(
+        suica.id,
+        await db.balanceSnapshots.where('accountId').equals(suica.id).toArray(),
+        await db.transactions.filter((t) => t.accountId === suica.id).toArray(),
+        await db.transfers.toArray(),
+      )
+      const missing = expected ? expected.amount - n.spent - n.balance : 0
+      if (missing > 0) await record(`${n.sourceKey}|missed`, missing, riding ? 'cat-transport' : FALLBACK_CATEGORY, 'Suica の支払い', 'missed')
+      if (missing < 0) {
+        const from = suica.linkedAccountId ? settle(suica.linkedAccountId, await db.accounts.toArray()).accountId : null
+        await db.transfers.put({
+          id: transferId(inboxId('suica-notice', `${n.sourceKey}|charge`)), date: n.date, amount: -missing, fromAccountId: from, toAccountId: suica.id,
+          sourceAccountId: suica.id, memo: 'チャージ', updatedAt: now, deletedAt: null,
+        })
+      }
+    }
+    if (n.spent > 0) await record(n.sourceKey, n.spent, riding ? 'cat-transport' : FALLBACK_CATEGORY, riding ? 'Suica の運賃' : 'Suica の支払い', riding ? 'ride' : 'paid')
+    if (suica) {
+      const id = balanceId(suica.id, n.date)
+      const prev = await db.balanceSnapshots.get(id)
+      await db.balanceSnapshots.put({ id, accountId: suica.id, date: n.date, amount: n.balance, source: 'manual', updatedAt: Math.max(after(prev?.updatedAt), now + 1) })
+    }
   }
 
   const loadContext = async (): Promise<MatchContext> => {
@@ -321,6 +444,11 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     const hold = async (reason: InboxItem['reason']) => {
       await db.inboxItems.put({ ...item, status: 'pending', reason })
       return 'pending' as const
+    }
+    const suica = await chargedSuica(item)
+    if (suica) {
+      await recordCharge(item, suica, item.accountId!)
+      return 'transfers'
     }
     const { categoryId, learned } = await resolveCategory(item.merchant, item.type)
     if (kind !== 'card') {
@@ -441,8 +569,13 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
     /** 決済通知を取り込む。同じ通知を何度渡しても結果は変わらない */
     async ingestNotices(notices: readonly RawNotice[]): Promise<IngestSummary> {
       const out: IngestSummary = { accepted: 0, pending: 0, merged: 0 }
-      await db.transaction('rw', noticeTables, async () => {
+      await db.transaction('rw', allTables, async () => {
         for (const n of [...notices].sort((a, b) => a.postedAt - b.postedAt)) {
+          const s = parseSuicaNotice(n)
+          if (s) {
+            await ingestSuica(s, `${n.title}\n${n.text}`.trim(), out)
+            continue
+          }
           const p = parseNotice(n)
           if (!p) continue
           const id = inboxId(p.source, p.sourceKey)
@@ -465,6 +598,11 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             continue
           }
           const card = await noticeAccount(p.source)
+          const suica = await chargedSuica(item)
+          if (suica) {
+            await recordCharge(item, suica, card ?? null)
+            continue
+          }
           const recurring = card ? await recurringPayment(card, p.amount, p.date) : undefined
           if (recurring) {
             await db.inboxItems.put({ ...item, status: 'merged', transactionId: recurring.id, rawText: '' })

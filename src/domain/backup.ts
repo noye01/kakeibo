@@ -83,7 +83,7 @@ export const isRecurringRule = (v: unknown): v is RecurringRule =>
   isNum(v.updatedAt) &&
   isDeleted(v.deletedAt)
 
-const SOURCES: readonly unknown[] = ['paypay-notice', 'smbc-vpass-notice', 'smbc-bank-notice', 'csv']
+const SOURCES: readonly unknown[] = ['paypay-notice', 'smbc-vpass-notice', 'smbc-bank-notice', 'suica-notice', 'csv']
 const STATUSES: readonly unknown[] = ['pending', 'accepted', 'ignored', 'merged']
 const isNullableStr = (v: unknown) => v === null || isStr(v)
 
