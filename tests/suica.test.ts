@@ -139,6 +139,27 @@ describe('モバイル Suica の取り込み', () => {
     expect(await db.inboxItems.where('status').equals('pending').count()).toBe(0)
   })
 
+  const named = (amount: number, card: string, shop: string, t: number): RawNotice => ({
+    id: `n${t}`, packageName: 'com.smbc_card.vpass', title: 'ご利用のお知らせ', postedAt: t,
+    text: `◇ご利用カード：${card}　◇日時：2027/02/10 10:00　◇利用先：${shop}　◇金額：${amount}円`,
+  })
+
+  it('通知のカード名からチャージ元を決め、未設定のチャージ元も埋める', async () => {
+    const gold = await repo.saveAccount({ kind: 'card', name: 'テスト ゴールド' })
+    await repo.saveAccount({ id, kind: 'emoney', name: 'モバイル Suica', linkedAccountId: undefined })
+    await repo.ingestNotices([
+      pay(200, 500, at(9)), named(2000, 'テストゴールドＶＩＳＡ（ＮＬ）', 'ＪＲ東日本モバイルＳｕｉｃａ', at(10)), enter(5500, at(11)),
+    ])
+    expect(await charges()).toEqual([[2000, gold], [3000, gold]])
+    expect((await txs()).map((t) => t.amount)).toEqual([200])
+  })
+
+  it('Olive の利用を、通知に対応付けた別のカードの支払いにしない', async () => {
+    const card = await addCard()
+    await repo.ingestNotices([named(700, 'Ｏｌｉｖｅ', 'テストマート', at(9)), named(800, '別の名前のカード', 'テストマート', at(10))])
+    expect((await txs()).map((t) => [t.amount, t.accountId])).toEqual([[700, undefined], [800, card]])
+  })
+
   it('何日も後に気付いたチャージも、カードの明細と 1 件にまとめる', async () => {
     const card = await repo.saveAccount({ kind: 'card', name: 'テストカード' })
     await repo.ingestNotices([enter(500, at(9)), enter(6500, at(9, 0, 20))])

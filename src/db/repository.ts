@@ -179,6 +179,21 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
   const noticeAccount = async (source: InboxItem['source']): Promise<string | undefined> =>
     source === 'csv' ? undefined : (await db.accounts.filter((a) => a.deletedAt === null && a.card?.noticeSource === source).first())?.id
 
+  /** 通知に書かれたカード名に当たるカード。名前で決まらなければ、経路に対応付けたカードを使う */
+  const namedCard = async (source: InboxItem['source'], cardName: string): Promise<string | undefined> => {
+    const byRoute = await noticeAccount(source)
+    const key = merchantKeyOf(cardName)
+    if (!key) return byRoute
+    const named = (await db.accounts.toArray())
+      .filter((a) => a.kind === 'card' && isActive(a) && merchantKeyOf(a.name).length >= 2 && key.includes(merchantKeyOf(a.name)))
+      .sort((a, b) => merchantKeyOf(b.name).length - merchantKeyOf(a.name).length)
+    if (named[0]) return named[0].id
+    // Olive と三井住友カードは同じ経路で届くので、取り違えるくらいなら未設定にする
+    const olive = (name: string) => /OLIVE|オリーブ/.test(merchantKeyOf(name))
+    const route = byRoute ? await db.accounts.get(byRoute) : undefined
+    return route && olive(route.name) === olive(cardName) ? route.id : undefined
+  }
+
   /** 口座が決まっていない取引に、支払いに使った口座を記録する */
   const assignAccount = async (transactionId: string | null | undefined, accountId: string): Promise<void> => {
     const t = transactionId ? await db.transactions.get(transactionId) : undefined
@@ -186,10 +201,10 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
   }
 
   /** 記録を取引として登録する。取引 ID は記録の ID から決まるため、2 台で処理しても 1 件に収束する */
-  const accept = async (item: InboxItem, amount: number, categoryId: string, unconfirmed: boolean): Promise<void> => {
+  const accept = async (item: InboxItem, amount: number, categoryId: string, unconfirmed: boolean, card?: string | null): Promise<void> => {
     const id = inboxTransactionId(item.id)
     const prev = await db.transactions.get(id)
-    const accountId = item.accountId ?? (await noticeAccount(item.source))
+    const accountId = item.accountId ?? (card === null ? undefined : await noticeAccount(item.source))
     await db.transactions.put({
       id,
       date: item.date,
@@ -305,6 +320,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
    * 残高の増加から作った振替は、何回分かのチャージの合計のことがあるため、この 1 回分を切り出す。
    */
   const recordCharge = async (item: InboxItem, suica: Account, from: string | null): Promise<void> => {
+    if (from && !suica.linkedAccountId) await db.accounts.update(suica.id, { linkedAccountId: from, updatedAt: after(suica.updatedAt) })
     const claims = await db.inboxItems.filter((i) => i.transferId !== undefined).toArray()
     const claimed = new Set(claims.map((i) => i.transferId))
     const taken = new Set(claims.filter((i) => i.source === item.source && i.accountId === item.accountId).map((i) => i.transferId))
@@ -607,10 +623,12 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             await ingestSuica(s, `${n.title}\n${n.text}`.trim(), out)
             continue
           }
-          const p = parseNotice(n)
-          if (!p) continue
+          const parsed = parseNotice(n)
+          if (!parsed) continue
+          const { cardName, ...p } = parsed
           const id = inboxId(p.source, p.sourceKey)
           if (await db.inboxItems.get(id)) continue
+          const card = await namedCard(p.source, cardName)
           const { categoryId, learned } = await resolveCategory(p.merchant)
           const item: InboxItem = {
             ...p,
@@ -622,13 +640,13 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             transactionId: null,
             groupId: null,
             updatedAt: clock(),
+            ...(cardName && card && { accountId: card }),
           }
           if (p.amount === null) {
             await db.inboxItems.add(item)
             out.pending++
             continue
           }
-          const card = await noticeAccount(p.source)
           if (isSuicaCharge(item)) await prepareSuica()
           const suica = await chargedSuica(item)
           if (suica) {
@@ -650,7 +668,7 @@ export const createRepository = (db: KakeiboDB, clock: () => number = Date.now) 
             if (card) await assignAccount(same[0]!.transactionId, card)
             out.merged++
           } else {
-            await accept(item, p.amount, categoryId, !learned)
+            await accept(item, p.amount, categoryId, !learned, card ?? null)
             out.accepted++
           }
         }

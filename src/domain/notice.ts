@@ -20,6 +20,8 @@ export interface ParsedNotice {
   /** 読み取れなかった場合は null (確認待ちにする) */
   amount: number | null
   merchant: string
+  /** 通知に書かれたカード名。なければ空文字 */
+  cardName: string
   rawText: string
 }
 
@@ -73,7 +75,8 @@ const LABEL_END = '[^\\S\\n]*[::][^\\S\\n]*'
 const AMOUNT_LABEL = new RegExp(`(?:ご?利用金額|お?支払い?金額|決済金額|金額)${LABEL_END}[¥¥]?\\s*([\\d,]+)\\s*円?`)
 const MERCHANT_LABEL = new RegExp(`(?:ご?利用先(?:店名)?|ご?利用店(?:舗)?名?|店舗名|加盟店名?|お?支払い?先)${LABEL_END}(.+)`)
 const TRANSACTION_NO = new RegExp(`(?:取引|決済)番号${LABEL_END}([0-9A-Za-z-]+)`)
-const DATE_LABEL = new RegExp(`ご?利用日時?${LABEL_END}(\\d{4})[/年.-](\\d{1,2})[/月.-](\\d{1,2})`)
+const CARD_LABEL = new RegExp(`ご?利用カード${LABEL_END}(.+)`)
+const DATE_LABEL = new RegExp(`(?:ご?利用日時?|日時)${LABEL_END}(\\d{4})[/年.-](\\d{1,2})[/月.-](\\d{1,2})`)
 /** 「○○で1,234円」「○○に1,234円」のように、店名と金額が文中に続く形 */
 const INLINE = /(?:^|[\n。、])\s*([^\n。、]{1,40}?)\s*(?:で|に|にて)\s*[¥¥]?([\d,]+)\s*円/
 
@@ -106,6 +109,8 @@ export const parseNotice = (n: RawNotice): ParsedNotice | null => {
   const source = SOURCE_BY_PACKAGE[n.packageName]
   if (!source) return null
   const text = `${n.title}\n${n.text}`.normalize('NFKC').replace(/\r\n?/g, '\n')
+    // Vpass は「◇項目:値」を 1 行に並べることがある
+    .replace(/\s*◇\s*/g, '\n')
   // 店名に「チャージ」などが含まれても除外しないよう、判定の前に店名を除く
   const label = MERCHANT_LABEL.exec(text)
   const body = label ? text.replace(label[0], '') : text
@@ -124,6 +129,7 @@ export const parseNotice = (n: RawNotice): ParsedNotice | null => {
     date: parseDate(text, n.postedAt),
     amount,
     merchant,
+    cardName: CARD_LABEL.exec(text)?.[1]?.trim() ?? '',
     rawText: `${n.title}\n${n.text}`.trim(),
   }
 }
